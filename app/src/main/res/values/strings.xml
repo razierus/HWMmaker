@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">WHM Maker</string>
+    <string name="nav_databases">Базы</string>
+    <string name="nav_designer">Формы и CSS</string>
+    <string name="nav_reports">Отчёты</string>
+    <string name="nav_tools">Штрихкоды</string>
+    <string name="nav_packages">Аддоны</string>
+    <string name="action_help">Справка</string>
+    <string name="action_relationships">Связи БД</string>
+    <string name="action_pin_shortcut">Ярлык на экран</string>
+</resources>

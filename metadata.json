@@ -1,0 +1,6 @@
+{
+  "name": "WHM Maker",
+  "description": "Database workbench for local SQLite and remote REST databases with visual form & CSS designer, computed fields, UUID support, reports, network printing, CSV/ODS/Google Sheets import-export, ER diagram viewer, barcode/QR/DataMatrix tools, addon installer, and home screen shortcuts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
