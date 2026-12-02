@@ -67,6 +67,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/**
+ * Экран установщика аддонов (`.whmpkg.json`):
+ * загрузка и парсинг пакетов, мастер привязки к целевой БД/таблице,
+ * экспорт отдельных форм/отчётов и полной конфигурации приложения.
+ */
 @Composable
 fun PackageInstallerScreen(
   databases: List<DatabaseProfileEntity>,
@@ -87,10 +92,17 @@ fun PackageInstallerScreen(
   var parsedBundle by remember { mutableStateOf<ParsedPackageBundle?>(null) }
   var parseError by remember { mutableStateOf<String?>(null) }
 
-  var targetDbId by remember(databases) { mutableStateOf(databases.firstOrNull()?.id.orEmpty()) }
+  var targetDbId by remember { mutableStateOf(databases.firstOrNull()?.id.orEmpty()) }
   var targetTable by remember { mutableStateOf("") }
   var availableTables by remember { mutableStateOf<List<TableSchema>>(emptyList()) }
   var autoCreateMissingCols by remember { mutableStateOf(true) }
+
+  // Инициализируем или корректируем targetDbId, не сбрасывая ручной выбор пользователя
+  LaunchedEffect(databases) {
+    if (targetDbId.isBlank() || databases.none { it.id == targetDbId }) {
+      targetDbId = databases.firstOrNull()?.id.orEmpty()
+    }
+  }
 
   var pendingSaveJson by remember { mutableStateOf("") }
   val savePkgLauncher = rememberLauncherForActivityResult(
@@ -98,10 +110,15 @@ fun PackageInstallerScreen(
   ) { uri ->
     if (uri != null && pendingSaveJson.isNotEmpty()) {
       scope.launch(Dispatchers.IO) {
-        context.contentResolver.openOutputStream(uri)?.use { out ->
-          out.write(pendingSaveJson.toByteArray(Charsets.UTF_8))
+        runCatching {
+          context.contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(pendingSaveJson.toByteArray(Charsets.UTF_8))
+          } ?: error("Не удалось открыть файл для записи")
+        }.onSuccess {
+          withContext(Dispatchers.Main) { onNotify("Пакет .whmpkg.json сохранён") }
+        }.onFailure { e ->
+          withContext(Dispatchers.Main) { onNotify("Ошибка сохранения пакета: ${e.message}") }
         }
-        onNotify("Пакет .whmpkg.json сохранён")
       }
     }
   }
@@ -111,18 +128,23 @@ fun PackageInstallerScreen(
   ) { uri ->
     if (uri != null) {
       scope.launch(Dispatchers.IO) {
-        val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
-        withContext(Dispatchers.Main) {
-          rawPackageJson = text
-          runCatching { PackageInstallerEngine.parsePackage(text) }
-            .onSuccess {
-              parsedBundle = it
-              parseError = null
-              if (it.manifest.sourceTableHint.isNotBlank()) {
-                targetTable = it.manifest.sourceTableHint
+        runCatching {
+          context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
+        }.onSuccess { text ->
+          withContext(Dispatchers.Main) {
+            rawPackageJson = text
+            runCatching { PackageInstallerEngine.parsePackage(text) }
+              .onSuccess {
+                parsedBundle = it
+                parseError = null
+                if (it.manifest.sourceTableHint.isNotBlank()) {
+                  targetTable = it.manifest.sourceTableHint
+                }
               }
-            }
-            .onFailure { parseError = it.message }
+              .onFailure { parseError = it.message }
+          }
+        }.onFailure { e ->
+          withContext(Dispatchers.Main) { parseError = e.message }
         }
       }
     }
@@ -131,7 +153,8 @@ fun PackageInstallerScreen(
   LaunchedEffect(targetDbId) {
     if (targetDbId.isNotBlank()) {
       availableTables = loadTables(targetDbId)
-      if (targetTable.isBlank()) {
+      val hasHint = !parsedBundle?.manifest?.sourceTableHint.isNullOrBlank()
+      if (targetTable.isBlank() || (!hasHint && availableTables.none { it.name == targetTable })) {
         targetTable = availableTables.firstOrNull()?.name.orEmpty()
       }
     }
@@ -375,17 +398,22 @@ fun PackageInstallerScreen(
   }
 }
 
-fun shareJsonFile(context: Context, fileName: String, content: String) {
-  val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-  val safe = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-  val file = File(dir, safe)
-  file.writeText(content)
-  val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-  val intent = Intent(Intent.ACTION_SEND).apply {
-    type = "application/json"
-    putExtra(Intent.EXTRA_STREAM, uri)
-    putExtra(Intent.EXTRA_SUBJECT, fileName)
-    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+/** Сохраняет JSON-пакет во временный кэш и открывает системный Share-диалог через FileProvider. */
+fun shareJsonFile(context: Context, fileName: String, content: String, onError: ((String) -> Unit)? = null) {
+  runCatching {
+    val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+    val safe = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+    val file = File(dir, safe)
+    file.writeText(content)
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val intent = Intent(Intent.ACTION_SEND).apply {
+      type = "application/json"
+      putExtra(Intent.EXTRA_STREAM, uri)
+      putExtra(Intent.EXTRA_SUBJECT, fileName)
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, "Отправить аддон .whmpkg.json"))
+  }.onFailure { e ->
+    onError?.invoke("Не удалось отправить файл: ${e.message}")
   }
-  context.startActivity(Intent.createChooser(intent, "Отправить аддон .whmpkg.json"))
 }

@@ -73,6 +73,11 @@ import com.example.model.TableSchema
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+/**
+ * Экран конструктора отчётов и печати в локальной сети:
+ * фильтрация, сортировка, агрегации (COUNT/SUM/AVG/MIN/MAX), QR-заголовок,
+ * системная печать Android Print (Wi-Fi/Mopria/PDF) и прямая отправка на TCP-принтер.
+ */
 @Composable
 fun ReportsAndPrintScreen(
   databases: List<DatabaseProfileEntity>,
@@ -99,25 +104,38 @@ fun ReportsAndPrintScreen(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
 
-  var selectedReportId by remember(reports, initialReportId) {
-    mutableStateOf(initialReportId ?: reports.firstOrNull()?.id)
-  }
-  val activeReport = reports.firstOrNull { it.id == selectedReportId } ?: reports.firstOrNull()
+  var selectedReportId by remember { mutableStateOf(initialReportId ?: reports.firstOrNull()?.id) }
+  var isCreatingNew by remember { mutableStateOf(false) }
 
-  var editId by remember(activeReport?.id) { mutableStateOf(activeReport?.id ?: UUID.randomUUID().toString()) }
-  var repName by remember(activeReport?.id) { mutableStateOf(activeReport?.name ?: "Новый отчёт") }
-  var repDbId by remember(activeReport?.id, databases) {
+  LaunchedEffect(initialReportId) {
+    if (initialReportId != null) {
+      isCreatingNew = false
+      selectedReportId = initialReportId
+    }
+  }
+  LaunchedEffect(reports) {
+    if (!isCreatingNew && (selectedReportId == null || reports.none { it.id == selectedReportId })) {
+      selectedReportId = reports.firstOrNull()?.id
+    }
+  }
+
+  val activeReport = if (isCreatingNew) null else (reports.firstOrNull { it.id == selectedReportId } ?: reports.firstOrNull())
+
+  var editId by remember(activeReport?.id, isCreatingNew) { mutableStateOf(activeReport?.id ?: UUID.randomUUID().toString()) }
+  var repName by remember(activeReport?.id, isCreatingNew) { mutableStateOf(activeReport?.name ?: "Отчёт ${reports.size + 1}") }
+  var repDbId by remember(activeReport?.id, isCreatingNew, databases) {
     mutableStateOf(activeReport?.databaseId?.takeIf { id -> databases.any { it.id == id } } ?: databases.firstOrNull()?.id.orEmpty())
   }
-  var repTable by remember(activeReport?.id) { mutableStateOf(activeReport?.tableName.orEmpty()) }
-  var selectedCols by remember(activeReport?.id) { mutableStateOf(activeReport?.selectedColumns.orEmpty()) }
-  var filterCol by remember(activeReport?.id) { mutableStateOf(activeReport?.filterColumn.orEmpty()) }
-  var filterQuery by remember(activeReport?.id) { mutableStateOf(activeReport?.filterQuery.orEmpty()) }
-  var sortCol by remember(activeReport?.id) { mutableStateOf(activeReport?.sortColumn.orEmpty()) }
-  var aggCol by remember(activeReport?.id) { mutableStateOf(activeReport?.aggregationColumn.orEmpty()) }
-  var aggregation by remember(activeReport?.id) { mutableStateOf(activeReport?.aggregation ?: ReportAggregation.COUNT) }
-  var includeQr by remember(activeReport?.id) { mutableStateOf(activeReport?.includeQrInHeader ?: true) }
-  var cssId by remember(activeReport?.id) { mutableStateOf(activeReport?.cssSchemaId.orEmpty()) }
+  var repTable by remember(activeReport?.id, isCreatingNew) { mutableStateOf(activeReport?.tableName.orEmpty()) }
+  var selectedCols by remember(activeReport?.id, isCreatingNew) { mutableStateOf(activeReport?.selectedColumns.orEmpty()) }
+  var filterCol by remember(activeReport?.id, isCreatingNew) { mutableStateOf(activeReport?.filterColumn.orEmpty()) }
+  var filterQuery by remember(activeReport?.id, isCreatingNew) { mutableStateOf(activeReport?.filterQuery.orEmpty()) }
+  var sortCol by remember(activeReport?.id, isCreatingNew) { mutableStateOf(activeReport?.sortColumn.orEmpty()) }
+  var sortAsc by remember(activeReport?.id, isCreatingNew) { mutableStateOf(activeReport?.sortAscending ?: true) }
+  var aggCol by remember(activeReport?.id, isCreatingNew) { mutableStateOf(activeReport?.aggregationColumn.orEmpty()) }
+  var aggregation by remember(activeReport?.id, isCreatingNew) { mutableStateOf(activeReport?.aggregation ?: ReportAggregation.COUNT) }
+  var includeQr by remember(activeReport?.id, isCreatingNew) { mutableStateOf(activeReport?.includeQrInHeader ?: true) }
+  var cssId by remember(activeReport?.id, isCreatingNew) { mutableStateOf(activeReport?.cssSchemaId.orEmpty()) }
 
   var availableTables by remember { mutableStateOf<List<TableSchema>>(emptyList()) }
   var rawRows by remember { mutableStateOf<List<Map<String, String>>>(emptyList()) }
@@ -137,8 +155,9 @@ fun ReportsAndPrintScreen(
   LaunchedEffect(repDbId, repTable) {
     if (repDbId.isNotBlank() && repTable.isNotBlank()) {
       rawRows = loadTableRows(repDbId, repTable)
-      if (selectedCols.isEmpty()) {
-        selectedCols = tableSchema?.columns?.map { it.name }.orEmpty()
+      val schemaCols = tableSchema?.columns?.map { it.name }.orEmpty()
+      if (selectedCols.isEmpty() && schemaCols.isNotEmpty()) {
+        selectedCols = schemaCols
       }
     }
   }
@@ -152,6 +171,7 @@ fun ReportsAndPrintScreen(
     filterColumn = filterCol,
     filterQuery = filterQuery,
     sortColumn = sortCol,
+    sortAscending = sortAsc,
     aggregationColumn = aggCol,
     aggregation = aggregation,
     cssSchemaId = cssId,
@@ -178,8 +198,7 @@ fun ReportsAndPrintScreen(
       ) {
         Text("Отчёты (${reports.size})", style = MaterialTheme.typography.titleMedium)
         FilledTonalButton(onClick = {
-          editId = UUID.randomUUID().toString()
-          repName = "Отчёт ${reports.size + 1}"
+          isCreatingNew = true
           selectedReportId = null
         }) {
           Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -191,15 +210,18 @@ fun ReportsAndPrintScreen(
       Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         reports.forEach { r ->
           FilterChip(
-            selected = r.id == selectedReportId,
-            onClick = { selectedReportId = r.id },
+            selected = !isCreatingNew && r.id == selectedReportId,
+            onClick = {
+              isCreatingNew = false
+              selectedReportId = r.id
+            },
             label = { Text(r.name) },
           )
         }
       }
     }
 
-    // Report Builder Card
+    // Карточка конструктора отчёта
     item {
       Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -227,6 +249,8 @@ fun ReportsAndPrintScreen(
                 onClick = {
                   repTable = t.name
                   selectedCols = t.columns.map { it.name }
+                  filterCol = t.columns.firstOrNull()?.name.orEmpty()
+                  sortCol = ""
                 },
                 label = { Text(t.name) },
               )
@@ -247,18 +271,46 @@ fun ReportsAndPrintScreen(
                 )
               }
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              OutlinedTextField(
-                value = filterQuery,
-                onValueChange = {
-                  filterQuery = it
-                  if (filterCol.isBlank()) filterCol = displayHeaders.firstOrNull().orEmpty()
-                },
-                label = { Text("Фильтр по ${filterCol.ifBlank { "полю" }}") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-              )
+
+            Text("Фильтрация по полю:", style = MaterialTheme.typography.labelLarge)
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              tableSchema.columns.forEach { col ->
+                FilterChip(
+                  selected = filterCol == col.name,
+                  onClick = { filterCol = col.name },
+                  label = { Text(col.name) },
+                )
+              }
             }
+            OutlinedTextField(
+              value = filterQuery,
+              onValueChange = {
+                filterQuery = it
+                if (filterCol.isBlank()) filterCol = displayHeaders.firstOrNull().orEmpty()
+              },
+              label = { Text("Фильтр по ${filterCol.ifBlank { "полю" }}") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
+
+            Text("Сортировка:", style = MaterialTheme.typography.labelLarge)
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              FilterChip(
+                selected = sortCol.isBlank(),
+                onClick = { sortCol = "" },
+                label = { Text("Без сортировки") },
+              )
+              tableSchema.columns.forEach { col ->
+                FilterChip(
+                  selected = sortCol == col.name,
+                  onClick = {
+                    if (sortCol == col.name) sortAsc = !sortAsc else { sortCol = col.name; sortAsc = true }
+                  },
+                  label = { Text(if (sortCol == col.name) "${col.name} ${if (sortAsc) "↑" else "↓"}" else col.name) },
+                )
+              }
+            }
+
             Text("Агрегация и поле:", style = MaterialTheme.typography.labelLarge)
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
               ReportAggregation.entries.forEach { agg ->
@@ -281,6 +333,7 @@ fun ReportsAndPrintScreen(
             Button(
               onClick = {
                 onSaveReport(currentReport)
+                isCreatingNew = false
                 selectedReportId = currentReport.id
               },
               modifier = Modifier.weight(1f).testTag("save_report_btn"),
@@ -309,6 +362,11 @@ fun ReportsAndPrintScreen(
               Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(16.dp))
               Spacer(Modifier.width(4.dp))
               Text("Аддон")
+            }
+            if (!isCreatingNew && activeReport != null && reports.size > 1) {
+              IconButton(onClick = { onDeleteReport(activeReport.id) }) {
+                Icon(Icons.Default.Delete, contentDescription = "Удалить отчёт")
+              }
             }
           }
         }

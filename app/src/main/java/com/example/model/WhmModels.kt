@@ -2,6 +2,7 @@ package com.example.model
 
 import java.util.UUID
 
+/** Поддерживаемые типы столбцов локальных и удалённых таблиц, включая UUID и вычисляемые f(x). */
 enum class ColumnType(val sqlType: String, val displayLabel: String) {
   UUID("TEXT", "UUID"),
   TEXT("TEXT", "Текст"),
@@ -13,18 +14,21 @@ enum class ColumnType(val sqlType: String, val displayLabel: String) {
   COMPUTED("TEXT", "Вычислимое (f(x))"),
 }
 
+/** Источник данных базы: автономный SQLite-файл, внешний REST API или Google Таблица/Документ. */
 enum class DatabaseSourceType(val displayLabel: String) {
   LOCAL_SQLITE("Локальная SQLite"),
   REMOTE_REST("Удалённая REST / API"),
   GOOGLE_SHEET("Google Таблица"),
 }
 
+/** Мощность (кардинальность) связи между таблицами на ER-диаграмме. */
 enum class RelationCardinality(val label: String) {
   ONE_TO_ONE("1:1"),
   ONE_TO_MANY("1:N"),
   MANY_TO_MANY("N:M"),
 }
 
+/** Описание одного столбца таблицы БД (включая формулу вычисляемого поля и внешний ключ FK). */
 data class ColumnSpec(
   val name: String,
   val type: ColumnType,
@@ -37,12 +41,14 @@ data class ColumnSpec(
   val referencesColumn: String? = null,
 )
 
+/** Схема таблицы SQLite вместе с текущим количеством строк. */
 data class TableSchema(
   val name: String,
   val columns: List<ColumnSpec>,
   val rowCount: Int = 0,
 )
 
+/** Описанная связь между двумя таблицами одной базы данных. */
 data class TableRelationship(
   val id: String = UUID.randomUUID().toString(),
   val databaseId: String,
@@ -53,6 +59,7 @@ data class TableRelationship(
   val cardinality: RelationCardinality = RelationCardinality.ONE_TO_MANY,
 )
 
+/** Доступные виды визуальных виджетов в конструкторе форм. */
 enum class FormWidgetType(val displayLabel: String) {
   TEXT_INPUT("Текстовое поле"),
   NUMBER_INPUT("Числовое поле"),
@@ -66,6 +73,7 @@ enum class FormWidgetType(val displayLabel: String) {
   ACTION_BUTTON("Кнопка сохранения"),
 }
 
+/** Конфигурация отдельного элемента (поля или декоративного блока) визуальной формы. */
 data class FormFieldSpec(
   val id: String = UUID.randomUUID().toString(),
   val columnName: String,
@@ -82,6 +90,7 @@ data class FormFieldSpec(
   val fkColumn: String? = null,
 )
 
+/** Описание пользовательской формы ввода, привязанной к БД, таблице и CSS-схеме оформления. */
 data class FormDefinition(
   val id: String = UUID.randomUUID().toString(),
   val name: String,
@@ -93,6 +102,7 @@ data class FormDefinition(
   val updatedAt: Long = System.currentTimeMillis(),
 )
 
+/** Исходная CSS-схема оформления для форм и HTML-отчётов. */
 data class CssStyleSchema(
   val id: String = UUID.randomUUID().toString(),
   val name: String,
@@ -101,6 +111,7 @@ data class CssStyleSchema(
   val updatedAt: Long = System.currentTimeMillis(),
 )
 
+/** Разобранные параметры CSS-темы, применяемые к Compose-формам и печати. */
 data class ParsedCssTheme(
   val formBackgroundHex: Long = 0xFF0F172A,
   val cardBackgroundHex: Long = 0xFF1E293B,
@@ -118,6 +129,7 @@ data class ParsedCssTheme(
   val headerBold: Boolean = true,
 )
 
+/** Агрегатная функция по итогам отчёта. */
 enum class ReportAggregation(val label: String) {
   NONE("Без агрегации"),
   COUNT("Количество (COUNT)"),
@@ -127,6 +139,7 @@ enum class ReportAggregation(val label: String) {
   MAX("Максимум (MAX)"),
 }
 
+/** Настройки табличного отчёта: выборка, фильтр, сортировка, агрегация и оформление печати. */
 data class ReportDefinition(
   val id: String = UUID.randomUUID().toString(),
   val name: String,
@@ -146,6 +159,7 @@ data class ReportDefinition(
   val updatedAt: Long = System.currentTimeMillis(),
 )
 
+/** Поддерживаемые протоколы локальной и системной печати. */
 enum class PrinterProtocol(val label: String) {
   ANDROID_PRINT("Системная печать / Wi-Fi / PDF"),
   TCP_RAW_TEXT("Сеть TCP RAW (порт 9100)"),
@@ -153,6 +167,7 @@ enum class PrinterProtocol(val label: String) {
   TCP_ZPL("Принтер этикеток ZPL (TCP)"),
 }
 
+/** Профиль сетевого или системного принтера. */
 data class PrinterProfile(
   val id: String = UUID.randomUUID().toString(),
   val name: String,
@@ -162,6 +177,7 @@ data class PrinterProfile(
   val isDefault: Boolean = false,
 )
 
+/** Тип пакета-аддона формата `.whmpkg.json`. */
 enum class WhmPackageType(val label: String) {
   FORM_ADDON("Аддон формы + CSS"),
   REPORT_ADDON("Аддон отчёта + CSS"),
@@ -169,6 +185,7 @@ enum class WhmPackageType(val label: String) {
   FULL_APP_BACKUP("Полная конфигурация и БД"),
 }
 
+/** Заголовок (манифест) пакета установщика аддонов WHM Maker. */
 data class WhmPackageManifest(
   val packageId: String,
   val name: String,
@@ -187,6 +204,7 @@ data class WhmPackageManifest(
   val rawJson: String = "",
 )
 
+/** Форматы штрихкодов, поддерживаемые встроенным генератором этикеток. */
 enum class BarcodeFormatType(val label: String) {
   QR_CODE("QR-код"),
   CODE_128("Штрихкод Code 128"),
@@ -194,6 +212,7 @@ enum class BarcodeFormatType(val label: String) {
   DATA_MATRIX("DataMatrix"),
 }
 
+/** Цель навигации при запуске приложения через ярлык рабочего стола (`whm://open`). */
 sealed class DeepLinkTarget {
   data class OpenDatabase(val databaseId: String) : DeepLinkTarget()
   data class OpenTable(val databaseId: String, val tableName: String) : DeepLinkTarget()

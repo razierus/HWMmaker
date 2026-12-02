@@ -2,6 +2,7 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
+/** Палитра цветов WHM Maker (тёмная Obsidian и светлая Blueprint). */
 val CobaltPrimary = Color(0xFF1E5EFF)
 val CobaltLight = Color(0xFF6096FF)
 val CobaltContainerDark = Color(0xFF13295E)

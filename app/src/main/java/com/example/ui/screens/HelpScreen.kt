@@ -37,6 +37,7 @@ private data class HelpTopic(
   val body: String,
 )
 
+/** Экран встроенной справки с поиском по возможностям БД, формулам `f(x)`, форматам экспорта и аддонам. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HelpScreen(onBack: () -> Unit) {

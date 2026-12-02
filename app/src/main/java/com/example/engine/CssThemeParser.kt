@@ -2,11 +2,16 @@ package com.example.engine
 
 import com.example.model.ParsedCssTheme
 
+/**
+ * Парсер и генератор CSS-схем оформления форм и HTML-отчётов WHM Maker.
+ * Поддерживает классы `.whm-form`, `.whm-card`, `.whm-field`, `.whm-label`, `.whm-input`, `.whm-button`.
+ */
 object CssThemeParser {
 
   private val ruleBlockRegex = Regex("([^{]+)\\{([^}]*)\\}")
   private val declRegex = Regex("([a-zA-Z-]+)\\s*:\\s*([^;]+)")
 
+  /** Разбирает CSS-текст в структуру [ParsedCssTheme] с безопасными ограничениями отступов и радиусов. */
   fun parse(css: String): ParsedCssTheme {
     var theme = ParsedCssTheme()
     val cleanCss = css.replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "")
@@ -55,6 +60,7 @@ object CssThemeParser {
     return theme
   }
 
+  /** Формирует читаемый CSS-код по параметрам [ParsedCssTheme]. */
   fun buildCss(theme: ParsedCssTheme): String {
     fun hex(v: Long) = String.format("#%06X", v and 0xFFFFFF)
     return """

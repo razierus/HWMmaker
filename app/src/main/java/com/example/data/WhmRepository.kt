@@ -46,6 +46,11 @@ import java.util.UUID
 
 private val Context.whmPrefs by preferencesDataStore(name = "whm_maker_prefs")
 
+/**
+ * Единый репозиторий данных WHM Maker.
+ * Объединяет метаданные Room (профили БД, формы, CSS, отчёты, связи, принтеры, журнал аддонов),
+ * динамический SQLite-движок пользовательских баз и клиент удалённых REST/Google источников.
+ */
 class WhmRepository(private val context: Context) {
 
   private val dao = WhmMetadataDatabase.getInstance(context).whmDao()
@@ -102,6 +107,10 @@ class WhmRepository(private val context: Context) {
   }
   val installedAddons: Flow<List<InstalledAddonEntity>> = dao.observeInstalledAddons()
 
+  /**
+   * Однократно создаёт демонстрационную складскую БД с тремя связанными таблицами,
+   * двумя CSS-темами, визуальной формой, отчётом и профилем LAN-принтера.
+   */
   suspend fun ensureStarterDataSeeded() = withContext(Dispatchers.IO) {
     val prefs = context.whmPrefs.data.first()
     if (prefs[KEY_SEEDED] == true) return@withContext
@@ -490,6 +499,7 @@ class WhmRepository(private val context: Context) {
   suspend fun testRemote(url: String, auth: String): RemoteConnectionTestResult =
     remoteClient.testConnection(url, auth)
 
+  /** Синхронизирует (Pull) данные из Google Таблицы/Документа или REST API в локальный SQLite-кэш. */
   suspend fun syncPullRemote(profile: DatabaseProfileEntity, targetTableName: String): Int =
     withContext(Dispatchers.IO) {
       val sourceType = runCatching { DatabaseSourceType.valueOf(profile.sourceType) }
@@ -592,6 +602,7 @@ class WhmRepository(private val context: Context) {
   suspend fun deletePrinter(id: String) = dao.deletePrinter(id)
 
   // Addon Packaging & Installation
+  /** Экспортирует полную конфигурацию (формы, CSS, отчёты, все БД и связи) в единый JSON-пакет. */
   suspend fun exportFullAppPackage(name: String): String = withContext(Dispatchers.IO) {
     val dbs = dao.getDatabasesSnapshot().map { profile ->
       val tables = sqliteEngine.listTables(profile.sqliteFileName).map { schema ->
@@ -621,6 +632,10 @@ class WhmRepository(private val context: Context) {
     )
   }
 
+  /**
+   * Устанавливает разобранный пакет `.whmpkg.json`: устанавливает CSS-схемы,
+   * при необходимости добавляет недостающие столбцы в целевую таблицу и регистрирует формы/отчёты.
+   */
   suspend fun installPackageBundle(
     bundle: ParsedPackageBundle,
     targetDatabaseId: String,

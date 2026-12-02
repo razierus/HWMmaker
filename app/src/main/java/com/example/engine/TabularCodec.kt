@@ -14,10 +14,12 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
+/** Табличный набор данных с заголовками и строками, полученный при импорте или подготовленный к экспорту. */
 data class TabularDataset(
   val headers: List<String>,
   val rows: List<Map<String, String>>,
 ) {
+  /** Автоматически определяет типы столбцов (UUID, BARCODE, INTEGER, REAL, BOOLEAN, TEXT) по первым 25 строкам. */
   fun inferColumns(): List<ColumnSpec> {
     return headers.mapIndexed { idx, header ->
       val sampleValues = rows.mapNotNull { it[header]?.takeIf { v -> v.isNotBlank() } }.take(25)
@@ -40,10 +42,15 @@ data class TabularDataset(
   }
 }
 
+/**
+ * Кодек импорта/экспорта табличных данных: CSV (RFC 4180 + UTF-8 BOM),
+ * LibreOffice Calc (.ods OpenDocument) и HTML/CSV для Google Документов и Таблиц.
+ */
 object TabularCodec {
 
   // --- CSV (RFC 4180) ---
 
+  /** Экспортирует строки в CSV (UTF-8 с BOM для корректного открытия кириллицы в LibreOffice/Excel). */
   fun exportCsv(headers: List<String>, rows: List<Map<String, String>>, delimiter: Char = ','): ByteArray {
     val sb = StringBuilder()
     // UTF-8 BOM for LibreOffice / Excel compatibility
@@ -138,6 +145,7 @@ object TabularCodec {
 
   // --- LibreOffice Calc (.ods OpenDocument Spreadsheet) ---
 
+  /** Экспортирует таблицу в валидный ZIP-архив OpenDocument (.ods) с несжатым первым файлом mimetype. */
   fun exportOds(sheetName: String, headers: List<String>, rows: List<Map<String, String>>, out: OutputStream) {
     val safeSheet = xmlEscape(sheetName.ifBlank { "Table1" })
     val mimetypeBytes = "application/vnd.oasis.opendocument.spreadsheet".toByteArray(StandardCharsets.US_ASCII)
@@ -167,20 +175,25 @@ object TabularCodec {
       """.trimIndent()
     )
 
-    // Header row
+    // Строка заголовков
     contentBuilder.append("<table:table-row>")
     headers.forEach { h ->
       contentBuilder.append("""<table:table-cell office:value-type="string"><text:p>${xmlEscape(h)}</text:p></table:table-cell>""")
     }
     contentBuilder.append("</table:table-row>")
 
-    // Data rows
+    // Строки данных: сохраняем ведущие нули (например, штрихкоды) как строки, а числа пишем как float
     rows.forEach { row ->
       contentBuilder.append("<table:table-row>")
       headers.forEach { h ->
         val v = row[h] ?: ""
-        val num = v.toDoubleOrNull()
-        if (num != null && v.isNotBlank() && !v.startsWith("0") || v == "0") {
+        val trimmed = v.trim()
+        val num = trimmed.replace(',', '.').toDoubleOrNull()
+        val hasLeadingZeroCode = trimmed.startsWith("0") && trimmed.length > 1 &&
+          !trimmed.startsWith("0.") && !trimmed.startsWith("0,")
+        val isNumeric = num != null && !num.isNaN() && !num.isInfinite() &&
+          trimmed.isNotEmpty() && !hasLeadingZeroCode
+        if (isNumeric) {
           contentBuilder.append("""<table:table-cell office:value-type="float" office:value="$num"><text:p>${xmlEscape(v)}</text:p></table:table-cell>""")
         } else {
           contentBuilder.append("""<table:table-cell office:value-type="string"><text:p>${xmlEscape(v)}</text:p></table:table-cell>""")
@@ -192,7 +205,7 @@ object TabularCodec {
     val contentBytes = contentBuilder.toString().toByteArray(StandardCharsets.UTF_8)
 
     ZipOutputStream(out).use { zos ->
-      // OpenDocument requires uncompressed mimetype entry first
+      // Стандарт ODF требует, чтобы первым элементом архива шёл несжатый mimetype (STORED)
       val mimeEntry = ZipEntry("mimetype").apply {
         method = ZipEntry.STORED
         size = mimetypeBytes.size.toLong()
@@ -217,6 +230,7 @@ object TabularCodec {
     }
   }
 
+  /** Импортирует лист LibreOffice Calc (.ods), извлекая `content.xml` из ZIP-контейнера. */
   fun importOds(input: InputStream): TabularDataset {
     var contentBytes: ByteArray? = null
     ZipInputStream(input).use { zis ->
@@ -241,6 +255,7 @@ object TabularCodec {
     var inCell = false
     var inParagraph = false
     val cellBuffer = StringBuilder()
+    var attrFallbackValue: String? = null
     var repeatCount = 1
 
     var event = parser.eventType
@@ -253,9 +268,12 @@ object TabularCodec {
             tag.endsWith("table-cell") -> {
               inCell = true
               cellBuffer.clear()
+              attrFallbackValue = parser.getAttributeValue(null, "office:value")
+                ?: parser.getAttributeValue(null, "office:date-value")
+                ?: parser.getAttributeValue(null, "office:string-value")
               repeatCount = parser.getAttributeValue(null, "table:number-columns-repeated")?.toIntOrNull()?.coerceAtMost(50) ?: 1
             }
-            inCell && tag.endsWith(":p") || tag == "text:p" -> inParagraph = true
+            inCell && (tag.endsWith(":p") || tag == "text:p" || tag == "p") -> inParagraph = true
           }
         }
         XmlPullParser.TEXT -> {
@@ -266,11 +284,12 @@ object TabularCodec {
         XmlPullParser.END_TAG -> {
           val tag = parser.name
           when {
-            inCell && (tag.endsWith(":p") || tag == "text:p") -> inParagraph = false
+            inCell && (tag.endsWith(":p") || tag == "text:p" || tag == "p") -> inParagraph = false
             tag.endsWith("table-cell") -> {
-              val value = cellBuffer.toString()
+              val value = cellBuffer.toString().ifEmpty { attrFallbackValue.orEmpty() }
               repeat(repeatCount) { currentRow?.add(value) }
               inCell = false
+              attrFallbackValue = null
             }
             tag.endsWith("table-row") -> {
               val r = currentRow

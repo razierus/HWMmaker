@@ -45,12 +45,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -85,6 +87,12 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
+/**
+ * Экран работы с формами и стилями оформления:
+ * 1) Визуальный конструктор виджетов формы и привязка к таблице БД.
+ * 2) Живой запуск формы (FormRunner) с применением CSS-темы, расчётом формул и 2-колоночной сеткой.
+ * 3) Редактор CSS-схем (`.whm-form`, `.whm-card`, `.whm-label`, `.whm-input`, `.whm-button`).
+ */
 @Composable
 fun FormAndCssScreen(
   databases: List<DatabaseProfileEntity>,
@@ -106,9 +114,20 @@ fun FormAndCssScreen(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   var subTab by remember { mutableIntStateOf(if (initialFormId != null) 1 else 0) }
-  var selectedFormId by remember(forms, initialFormId) {
-    mutableStateOf(initialFormId ?: forms.firstOrNull()?.id)
+  var selectedFormId by remember { mutableStateOf(initialFormId ?: forms.firstOrNull()?.id) }
+
+  LaunchedEffect(initialFormId) {
+    if (initialFormId != null) {
+      selectedFormId = initialFormId
+      subTab = 1
+    }
   }
+  LaunchedEffect(forms) {
+    if (selectedFormId == null || forms.none { it.id == selectedFormId }) {
+      selectedFormId = forms.firstOrNull()?.id
+    }
+  }
+
   val activeForm = forms.firstOrNull { it.id == selectedFormId } ?: forms.firstOrNull()
 
   Column(modifier = Modifier.fillMaxSize()) {
@@ -151,6 +170,7 @@ fun FormAndCssScreen(
         onSelectForm = { selectedFormId = it },
         onSubmitRow = onSubmitFormRow,
         onRequestBarcodeScan = onRequestBarcodeScan,
+        onNotify = onNotify,
       )
 
       2 -> CssSchemaEditorTab(
@@ -554,6 +574,7 @@ private fun FormBuilderTab(
   }
 }
 
+/** Исполнитель (раннер) пользовательской формы с применением CSS-схемы и живыми формулами. */
 @Composable
 private fun FormRunnerTab(
   forms: List<FormDefinition>,
@@ -563,6 +584,7 @@ private fun FormRunnerTab(
   onSelectForm: (String) -> Unit,
   onSubmitRow: (String, String, Map<String, String>) -> Unit,
   onRequestBarcodeScan: ((String) -> Unit) -> Unit,
+  onNotify: (String) -> Unit,
 ) {
   if (activeForm == null) {
     Box(Modifier.fillMaxSize().padding(16.dp)) {
@@ -592,10 +614,10 @@ private fun FormRunnerTab(
       }
     }
   }
-  var revision by remember { mutableIntStateOf(0) }
+  var revision by remember(activeForm.id) { mutableIntStateOf(0) }
   var fkOptionsMap by remember { mutableStateOf<Map<String, List<Pair<String, String>>>>(emptyMap()) }
 
-  LaunchedEffect(activeForm.id) {
+  LaunchedEffect(activeForm.id, activeForm.databaseId) {
     val loaded = mutableMapOf<String, List<Pair<String, String>>>()
     activeForm.fields.filter { it.widgetType == FormWidgetType.DROPDOWN_FK && !it.fkTable.isNullOrBlank() }
       .forEach { f ->
@@ -614,10 +636,52 @@ private fun FormRunnerTab(
   val cardColor = Color(parsedTheme.cardBackgroundHex)
   val textColor = Color(parsedTheme.textColorHex)
   val labelColor = Color(parsedTheme.labelColorHex)
+  val inputBgColor = Color(parsedTheme.inputBackgroundHex)
   val borderColor = Color(parsedTheme.borderColorHex)
   val accentColor = Color(parsedTheme.accentColorHex)
   val btnTextColor = Color(parsedTheme.buttonTextColorHex)
   val radius = parsedTheme.borderRadiusDp.dp
+
+  // Явно задаём цвета полей ввода из CSS-схемы, чтобы текст не сливался при смене темы приложения
+  val cssInputColors = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = textColor,
+    unfocusedTextColor = textColor,
+    focusedContainerColor = inputBgColor,
+    unfocusedContainerColor = inputBgColor,
+    focusedBorderColor = accentColor,
+    unfocusedBorderColor = borderColor,
+    focusedLabelColor = labelColor,
+    unfocusedLabelColor = labelColor,
+    focusedPlaceholderColor = labelColor.copy(alpha = 0.7f),
+    unfocusedPlaceholderColor = labelColor.copy(alpha = 0.7f),
+    focusedTrailingIconColor = accentColor,
+    unfocusedTrailingIconColor = labelColor,
+    cursorColor = accentColor,
+  )
+
+  // Группируем соседние поля с шириной 50% попарно в горизонтальные строки
+  val fieldRows = remember(activeForm.fields) {
+    val result = mutableListOf<List<FormFieldSpec>>()
+    var i = 0
+    while (i < activeForm.fields.size) {
+      val current = activeForm.fields[i]
+      val next = activeForm.fields.getOrNull(i + 1)
+      val canPairCurrent = current.widthPercent <= 50 &&
+        current.widgetType != FormWidgetType.SECTION_HEADER &&
+        current.widgetType != FormWidgetType.ACTION_BUTTON
+      val canPairNext = next != null && next.widthPercent <= 50 &&
+        next.widgetType != FormWidgetType.SECTION_HEADER &&
+        next.widgetType != FormWidgetType.ACTION_BUTTON
+      if (canPairCurrent && canPairNext && next != null) {
+        result.add(listOf(current, next))
+        i += 2
+      } else {
+        result.add(listOf(current))
+        i += 1
+      }
+    }
+    result
+  }
 
   LazyColumn(
     modifier = Modifier
@@ -642,7 +706,7 @@ private fun FormRunnerTab(
     }
 
     item {
-      val currentMap = remember(revision) { formValues.toMap() }
+      val currentMap = remember(activeForm.id, revision) { formValues.toMap() }
       Column(
         modifier = Modifier
           .fillMaxWidth()
@@ -652,127 +716,53 @@ private fun FormRunnerTab(
           .padding(parsedTheme.paddingDp.dp),
         verticalArrangement = Arrangement.spacedBy(parsedTheme.gapDp.dp),
       ) {
-        activeForm.fields.forEach { field ->
-          when (field.widgetType) {
-            FormWidgetType.SECTION_HEADER -> {
-              Text(
-                text = field.label,
-                color = textColor,
-                fontSize = (parsedTheme.fontSizeSp + 4).sp,
-                fontWeight = if (parsedTheme.headerBold) FontWeight.Bold else FontWeight.SemiBold,
-              )
-            }
-
-            FormWidgetType.COMPUTED_DISPLAY -> {
-              val computed = FormulaEvaluator.evaluate(field.formula, currentMap)
-              Column(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .clip(RoundedCornerShape(radius))
-                  .background(accentColor.copy(alpha = 0.14f))
-                  .border(1.dp, accentColor.copy(alpha = 0.5f), RoundedCornerShape(radius))
-                  .padding(12.dp),
-              ) {
-                Text(field.label, color = labelColor, fontSize = 12.sp)
-                Text(computed, color = textColor, fontSize = (parsedTheme.fontSizeSp + 2).sp, fontWeight = FontWeight.Bold)
-              }
-            }
-
-            FormWidgetType.CHECKBOX -> {
-              val checked = (formValues[field.columnName] ?: "0").let { it == "1" || it.equals("true", true) }
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(
-                  checked = checked,
-                  onCheckedChange = {
-                    formValues[field.columnName] = if (it) "1" else "0"
-                    revision++
-                  },
-                )
-                Text(field.label, color = textColor, fontSize = parsedTheme.fontSizeSp.sp)
-              }
-            }
-
-            FormWidgetType.DROPDOWN_FK -> {
-              val options = fkOptionsMap[field.id].orEmpty()
-              Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(field.label, color = labelColor, fontSize = 13.sp)
-                if (options.isEmpty()) {
-                  OutlinedTextField(
-                    value = formValues[field.columnName] ?: "",
-                    onValueChange = { formValues[field.columnName] = it; revision++ },
-                    placeholder = { Text("Введите FK вручную") },
-                    modifier = Modifier.fillMaxWidth(),
+        fieldRows.forEach { rowFields ->
+          if (rowFields.size == 2) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(parsedTheme.gapDp.dp),
+              verticalAlignment = Alignment.Top,
+            ) {
+              rowFields.forEach { field ->
+                Box(modifier = Modifier.weight(1f)) {
+                  RenderRunnerField(
+                    field = field,
+                    activeForm = activeForm,
+                    parsedTheme = parsedTheme,
+                    formValues = formValues,
+                    currentMap = currentMap,
+                    fkOptionsMap = fkOptionsMap,
+                    inputColors = cssInputColors,
+                    textColor = textColor,
+                    labelColor = labelColor,
+                    accentColor = accentColor,
+                    btnTextColor = btnTextColor,
+                    onRevisionIncrement = { revision++ },
+                    onSubmitRow = onSubmitRow,
+                    onRequestBarcodeScan = onRequestBarcodeScan,
+                    onNotify = onNotify,
                   )
-                } else {
-                  Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                  ) {
-                    options.forEach { (idVal, titleVal) ->
-                      FilterChip(
-                        selected = formValues[field.columnName] == idVal,
-                        onClick = { formValues[field.columnName] = idVal; revision++ },
-                        label = { Text(titleVal) },
-                      )
-                    }
-                  }
                 }
               }
             }
-
-            FormWidgetType.ACTION_BUTTON -> {
-              Button(
-                onClick = {
-                  onSubmitRow(activeForm.databaseId, activeForm.tableName, formValues.toMap())
-                  // Reset UUID & editable fields for next entry
-                  activeForm.fields.forEach { f ->
-                    if (f.widgetType == FormWidgetType.UUID_GENERATOR && f.columnName.isNotBlank()) {
-                      formValues[f.columnName] = UUID.randomUUID().toString()
-                    }
-                  }
-                  revision++
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = btnTextColor),
-                shape = RoundedCornerShape(radius),
-                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("submit_dynamic_form_btn"),
-              ) {
-                Text(field.label, fontWeight = FontWeight.Bold)
-              }
-            }
-
-            else -> {
-              val value = formValues[field.columnName] ?: ""
-              OutlinedTextField(
-                value = value,
-                onValueChange = {
-                  formValues[field.columnName] = it
-                  revision++
-                },
-                label = { Text(field.label) },
-                placeholder = if (field.placeholder.isNotBlank()) ({ Text(field.placeholder) }) else null,
-                singleLine = true,
-                trailingIcon = {
-                  when (field.widgetType) {
-                    FormWidgetType.UUID_GENERATOR -> IconButton(onClick = {
-                      formValues[field.columnName] = UUID.randomUUID().toString()
-                      revision++
-                    }) {
-                      Icon(Icons.Default.AutoAwesome, contentDescription = "Новый UUID")
-                    }
-                    FormWidgetType.BARCODE_SCAN_INPUT -> IconButton(onClick = {
-                      onRequestBarcodeScan { scanned ->
-                        formValues[field.columnName] = scanned
-                        revision++
-                      }
-                    }) {
-                      Icon(Icons.Default.QrCodeScanner, contentDescription = "Сканировать")
-                    }
-                    else -> {}
-                  }
-                },
-                modifier = Modifier.fillMaxWidth(),
-              )
-            }
+          } else {
+            RenderRunnerField(
+              field = rowFields.first(),
+              activeForm = activeForm,
+              parsedTheme = parsedTheme,
+              formValues = formValues,
+              currentMap = currentMap,
+              fkOptionsMap = fkOptionsMap,
+              inputColors = cssInputColors,
+              textColor = textColor,
+              labelColor = labelColor,
+              accentColor = accentColor,
+              btnTextColor = btnTextColor,
+              onRevisionIncrement = { revision++ },
+              onSubmitRow = onSubmitRow,
+              onRequestBarcodeScan = onRequestBarcodeScan,
+              onNotify = onNotify,
+            )
           }
         }
       }
@@ -781,16 +771,196 @@ private fun FormRunnerTab(
 }
 
 @Composable
+private fun RenderRunnerField(
+  field: FormFieldSpec,
+  activeForm: FormDefinition,
+  parsedTheme: ParsedCssTheme,
+  formValues: MutableMap<String, String>,
+  currentMap: Map<String, String>,
+  fkOptionsMap: Map<String, List<Pair<String, String>>>,
+  inputColors: TextFieldColors,
+  textColor: Color,
+  labelColor: Color,
+  accentColor: Color,
+  btnTextColor: Color,
+  onRevisionIncrement: () -> Unit,
+  onSubmitRow: (String, String, Map<String, String>) -> Unit,
+  onRequestBarcodeScan: ((String) -> Unit) -> Unit,
+  onNotify: (String) -> Unit,
+) {
+  val radius = parsedTheme.borderRadiusDp.dp
+  when (field.widgetType) {
+    FormWidgetType.SECTION_HEADER -> {
+      Text(
+        text = field.label,
+        color = textColor,
+        fontSize = (parsedTheme.fontSizeSp + 4).sp,
+        fontWeight = if (parsedTheme.headerBold) FontWeight.Bold else FontWeight.SemiBold,
+      )
+    }
+
+    FormWidgetType.COMPUTED_DISPLAY -> {
+      val computed = FormulaEvaluator.evaluate(field.formula, currentMap)
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(radius))
+          .background(accentColor.copy(alpha = 0.14f))
+          .border(1.dp, accentColor.copy(alpha = 0.5f), RoundedCornerShape(radius))
+          .padding(12.dp),
+      ) {
+        Text(field.label, color = labelColor, fontSize = 12.sp)
+        Text(computed, color = textColor, fontSize = (parsedTheme.fontSizeSp + 2).sp, fontWeight = FontWeight.Bold)
+      }
+    }
+
+    FormWidgetType.CHECKBOX -> {
+      val checked = (formValues[field.columnName] ?: "0").let { it == "1" || it.equals("true", true) }
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(
+          checked = checked,
+          onCheckedChange = {
+            formValues[field.columnName] = if (it) "1" else "0"
+            onRevisionIncrement()
+          },
+        )
+        Text(field.label, color = textColor, fontSize = parsedTheme.fontSizeSp.sp)
+      }
+    }
+
+    FormWidgetType.DROPDOWN_FK -> {
+      val options = fkOptionsMap[field.id].orEmpty()
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(field.label, color = labelColor, fontSize = 13.sp)
+        if (options.isEmpty()) {
+          OutlinedTextField(
+            value = formValues[field.columnName] ?: "",
+            onValueChange = { formValues[field.columnName] = it; onRevisionIncrement() },
+            placeholder = { Text("Введите FK вручную") },
+            colors = inputColors,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        } else {
+          Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            options.forEach { (idVal, titleVal) ->
+              FilterChip(
+                selected = formValues[field.columnName] == idVal,
+                onClick = { formValues[field.columnName] = idVal; onRevisionIncrement() },
+                label = { Text(titleVal) },
+              )
+            }
+          }
+        }
+      }
+    }
+
+    FormWidgetType.ACTION_BUTTON -> {
+      Button(
+        onClick = {
+          val missing = activeForm.fields
+            .filter { it.required && it.columnName.isNotBlank() && formValues[it.columnName].isNullOrBlank() }
+            .map { it.label }
+          if (missing.isNotEmpty()) {
+            onNotify("Заполните обязательные поля: ${missing.joinToString(", ")}")
+            return@Button
+          }
+          onSubmitRow(activeForm.databaseId, activeForm.tableName, formValues.toMap())
+          // Генерируем свежий UUID для следующей записи
+          activeForm.fields.forEach { f ->
+            if (f.widgetType == FormWidgetType.UUID_GENERATOR && f.columnName.isNotBlank()) {
+              formValues[f.columnName] = UUID.randomUUID().toString()
+            }
+          }
+          onRevisionIncrement()
+        },
+        colors = ButtonDefaults.buttonColors(containerColor = accentColor, contentColor = btnTextColor),
+        shape = RoundedCornerShape(radius),
+        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("submit_dynamic_form_btn"),
+      ) {
+        Text(field.label, fontWeight = FontWeight.Bold)
+      }
+    }
+
+    else -> {
+      val value = formValues[field.columnName] ?: ""
+      val labelText = if (field.required) "${field.label} *" else field.label
+      OutlinedTextField(
+        value = value,
+        onValueChange = {
+          formValues[field.columnName] = it
+          onRevisionIncrement()
+        },
+        label = { Text(labelText) },
+        placeholder = if (field.placeholder.isNotBlank()) ({ Text(field.placeholder) }) else null,
+        singleLine = true,
+        colors = inputColors,
+        trailingIcon = {
+          when (field.widgetType) {
+            FormWidgetType.UUID_GENERATOR -> IconButton(onClick = {
+              formValues[field.columnName] = UUID.randomUUID().toString()
+              onRevisionIncrement()
+            }) {
+              Icon(Icons.Default.AutoAwesome, contentDescription = "Новый UUID")
+            }
+            FormWidgetType.DATE_PICKER -> IconButton(onClick = {
+              formValues[field.columnName] = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
+              onRevisionIncrement()
+            }) {
+              Icon(Icons.Default.AutoAwesome, contentDescription = "Текущая дата и время")
+            }
+            FormWidgetType.BARCODE_SCAN_INPUT -> IconButton(onClick = {
+              onRequestBarcodeScan { scanned ->
+                formValues[field.columnName] = scanned
+                onRevisionIncrement()
+              }
+            }) {
+              Icon(Icons.Default.QrCodeScanner, contentDescription = "Сканировать")
+            }
+            else -> {}
+          }
+        },
+        modifier = Modifier.fillMaxWidth(),
+      )
+    }
+  }
+}
+
+/** Визуальный и текстовый редактор CSS-схем оформления форм и печатных отчётов. */
+@Composable
 private fun CssSchemaEditorTab(
   cssSchemas: List<CssSchemaEntity>,
   onSaveCss: (CssSchemaEntity) -> Unit,
   onDeleteCss: (String) -> Unit,
 ) {
-  var selectedId by remember(cssSchemas) { mutableStateOf(cssSchemas.firstOrNull()?.id) }
-  val activeCss = cssSchemas.firstOrNull { it.id == selectedId } ?: cssSchemas.firstOrNull()
+  var selectedId by remember { mutableStateOf(cssSchemas.firstOrNull()?.id) }
+  var isCreatingNew by remember { mutableStateOf(false) }
 
-  var name by remember(activeCss?.id) { mutableStateOf(activeCss?.name ?: "Новая CSS-схема") }
-  var cssCode by remember(activeCss?.id) { mutableStateOf(activeCss?.cssCode ?: CssThemeParser.buildCss(ParsedCssTheme())) }
+  LaunchedEffect(cssSchemas) {
+    if (!isCreatingNew && (selectedId == null || cssSchemas.none { it.id == selectedId })) {
+      selectedId = cssSchemas.firstOrNull()?.id
+    }
+  }
+
+  val activeCss = if (isCreatingNew) null else cssSchemas.firstOrNull { it.id == selectedId }
+
+  var name by remember(activeCss?.id, isCreatingNew) {
+    mutableStateOf(activeCss?.name ?: "Custom CSS ${cssSchemas.size + 1}")
+  }
+  var cssCode by remember(activeCss?.id, isCreatingNew) {
+    mutableStateOf(
+      activeCss?.cssCode ?: CssThemeParser.buildCss(
+        ParsedCssTheme(
+          formBackgroundHex = 0xFF1E1B4B,
+          cardBackgroundHex = 0xFF312E81,
+          accentColorHex = 0xFF14B8A6,
+          borderRadiusDp = 16,
+        )
+      )
+    )
+  }
   val parsed = remember(cssCode) { CssThemeParser.parse(cssCode) }
 
   LazyColumn(
@@ -806,7 +976,8 @@ private fun CssSchemaEditorTab(
       ) {
         Text("Схемы оформления (CSS)", style = MaterialTheme.typography.titleMedium)
         FilledTonalButton(onClick = {
-          selectedId = null
+          isCreatingNew = true
+          selectedId = "css_${UUID.randomUUID().toString().take(8)}"
           name = "Custom CSS ${cssSchemas.size + 1}"
           cssCode = CssThemeParser.buildCss(
             ParsedCssTheme(
@@ -826,15 +997,18 @@ private fun CssSchemaEditorTab(
       Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         cssSchemas.forEach { css ->
           FilterChip(
-            selected = css.id == activeCss?.id && selectedId != null,
-            onClick = { selectedId = css.id },
+            selected = !isCreatingNew && css.id == activeCss?.id,
+            onClick = {
+              isCreatingNew = false
+              selectedId = css.id
+            },
             label = { Text(css.name) },
           )
         }
       }
     }
 
-    // Live Preview Card
+    // Карточка живого предпросмотра CSS-темы
     item {
       Box(
         modifier = Modifier
@@ -875,7 +1049,7 @@ private fun CssSchemaEditorTab(
       }
     }
 
-    // Visual Controls + Raw CSS
+    // Визуальные настройки + редактор CSS-правил
     item {
       Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -927,15 +1101,18 @@ private fun CssSchemaEditorTab(
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
               onClick = {
+                val saveId = selectedId ?: "css_${UUID.randomUUID().toString().take(8)}"
                 onSaveCss(
                   CssSchemaEntity(
-                    id = selectedId ?: "css_${UUID.randomUUID().toString().take(8)}",
+                    id = saveId,
                     name = name.ifBlank { "CSS Тема" },
                     description = "Пользовательская CSS-схема",
                     cssCode = cssCode,
                     updatedAt = System.currentTimeMillis(),
                   )
                 )
+                isCreatingNew = false
+                selectedId = saveId
               },
               modifier = Modifier.weight(1f).testTag("save_css_btn"),
             ) {

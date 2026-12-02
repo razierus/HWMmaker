@@ -64,6 +64,7 @@ private val WhmShapes = Shapes(
   extraLarge = RoundedCornerShape(24.dp),
 )
 
+/** Корневая тема Material Design 3 приложения WHM Maker с поддержкой светлой и тёмной схем. */
 @Composable
 fun WhmMakerTheme(
   darkTheme: Boolean = isSystemInDarkTheme(),

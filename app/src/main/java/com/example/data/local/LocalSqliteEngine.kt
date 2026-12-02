@@ -10,12 +10,19 @@ import com.example.model.TableSchema
 import java.io.File
 import java.util.UUID
 
+/**
+ * Движок работы с пользовательскими локальными базами SQLite.
+ * Каждая БД хранится в отдельном `.db` файле внутри каталога `files/user_databases`.
+ * Дополнительные метаданные столбцов (UUID-автогенерация, формулы COMPUTED, внешние ключи)
+ * сохраняются в служебной таблице `_whm_column_meta` внутри той же базы.
+ */
 class LocalSqliteEngine(private val context: Context) {
 
   private val dbDir: File by lazy {
     File(context.filesDir, "user_databases").apply { mkdirs() }
   }
 
+  /** Возвращает безопасный путь к файлу SQLite на диске приложения. */
   fun getDatabaseFile(sqliteFileName: String): File {
     val safeName = sqliteFileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
     val finalName = if (safeName.endsWith(".db")) safeName else "$safeName.db"
@@ -29,6 +36,7 @@ class LocalSqliteEngine(private val context: Context) {
     return db
   }
 
+  /** Создаёт служебную таблицу метаданных столбцов, если она ещё не существует. */
   private fun ensureMetaTable(db: SQLiteDatabase) {
     db.execSQL(
       """
@@ -55,6 +63,7 @@ class LocalSqliteEngine(private val context: Context) {
     if (file.exists()) file.delete()
   }
 
+  /** Возвращает схемы всех пользовательских таблиц (исключая системные и служебные). */
   fun listTables(sqliteFileName: String): List<TableSchema> {
     val db = openDb(sqliteFileName)
     return db.use { database ->
@@ -76,6 +85,7 @@ class LocalSqliteEngine(private val context: Context) {
     return db.use { getTableSchemaInternal(it, tableName) }
   }
 
+  /** Собирает схему таблицы из `PRAGMA table_info`, метаданных `_whm_column_meta` и виртуальных полей COMPUTED. */
   private fun getTableSchemaInternal(db: SQLiteDatabase, tableName: String): TableSchema {
     val metaMap = mutableMapOf<String, ColumnSpec>()
     val metaOrdered = mutableListOf<ColumnSpec>()
@@ -125,7 +135,7 @@ class LocalSqliteEngine(private val context: Context) {
       }
     }
 
-    // Merge virtual COMPUTED columns stored in metadata
+    // Добавляем виртуальные вычислимые столбцы (COMPUTED), которые не хранятся физически в таблице
     val computedCols = metaOrdered.filter { it.type == ColumnType.COMPUTED && physicalCols.none { p -> p.name == it.name } }
     val allCols = physicalCols + computedCols
 
@@ -138,49 +148,60 @@ class LocalSqliteEngine(private val context: Context) {
     return TableSchema(name = tableName, columns = allCols, rowCount = rowCount)
   }
 
+  /** Создаёт новую таблицу SQLite и сохраняет расширенные метаданные столбцов (UUID, формулы, FK). */
   fun createTable(sqliteFileName: String, tableName: String, columns: List<ColumnSpec>) {
-    require(tableName.isNotBlank()) { "Имя таблицы не может быть пустым" }
-    require(columns.isNotEmpty()) { "Добавьте хотя бы один столбец" }
     val db = openDb(sqliteFileName)
     db.use { database ->
-      val physicalCols = columns.filter { it.type != ColumnType.COMPUTED }
-      require(physicalCols.isNotEmpty()) { "Нужен хотя бы один хранимый столбец" }
-
-      val colDefs = physicalCols.joinToString(", ") { col ->
-        val sb = StringBuilder()
-        sb.append(quoteIdent(col.name)).append(" ").append(col.type.sqlType)
-        if (col.isPrimaryKey) {
-          sb.append(" PRIMARY KEY")
-          if (col.type == ColumnType.INTEGER && !col.autoGenerateUuid) {
-            sb.append(" AUTOINCREMENT")
-          }
-        }
-        if (col.isNotNull && !col.isPrimaryKey) {
-          sb.append(" NOT NULL")
-        }
-        if (col.defaultValue.isNotBlank() && !col.autoGenerateUuid) {
-          val esc = col.defaultValue.replace("'", "''")
-          sb.append(" DEFAULT '$esc'")
-        }
-        sb.toString()
-      }
-
-      val fkDefs = physicalCols
-        .filter { !it.referencesTable.isNullOrBlank() && !it.referencesColumn.isNullOrBlank() }
-        .joinToString(", ") { col ->
-          "FOREIGN KEY(${quoteIdent(col.name)}) REFERENCES ${quoteIdent(col.referencesTable!!)}(${quoteIdent(col.referencesColumn!!)})"
-        }
-
-      val fullDef = if (fkDefs.isNotEmpty()) "$colDefs, $fkDefs" else colDefs
-      database.execSQL("CREATE TABLE IF NOT EXISTS ${quoteIdent(tableName)} ($fullDef)")
-
-      saveColumnMetadata(database, tableName, columns)
+      createTableInternal(database, tableName, columns)
     }
   }
 
+  /** Внутренняя реализация создания таблицы в уже открытом соединении (без повторного openDb). */
+  private fun createTableInternal(database: SQLiteDatabase, tableName: String, columns: List<ColumnSpec>) {
+    require(tableName.isNotBlank()) { "Имя таблицы не может быть пустым" }
+    require(columns.isNotEmpty()) { "Добавьте хотя бы один столбец" }
+
+    val physicalCols = columns.filter { it.type != ColumnType.COMPUTED }
+    require(physicalCols.isNotEmpty()) { "Нужен хотя бы один хранимый столбец" }
+
+    val colDefs = physicalCols.joinToString(", ") { col ->
+      val sb = StringBuilder()
+      sb.append(quoteIdent(col.name)).append(" ").append(col.type.sqlType)
+      if (col.isPrimaryKey) {
+        sb.append(" PRIMARY KEY")
+        if (col.type == ColumnType.INTEGER && !col.autoGenerateUuid) {
+          sb.append(" AUTOINCREMENT")
+        }
+      }
+      if (col.isNotNull && !col.isPrimaryKey) {
+        sb.append(" NOT NULL")
+      }
+      if (col.defaultValue.isNotBlank() && !col.autoGenerateUuid) {
+        val esc = col.defaultValue.replace("'", "''")
+        sb.append(" DEFAULT '$esc'")
+      }
+      sb.toString()
+    }
+
+    val fkDefs = physicalCols
+      .filter { !it.referencesTable.isNullOrBlank() && !it.referencesColumn.isNullOrBlank() }
+      .joinToString(", ") { col ->
+        "FOREIGN KEY(${quoteIdent(col.name)}) REFERENCES ${quoteIdent(col.referencesTable!!)}(${quoteIdent(col.referencesColumn!!)})"
+      }
+
+    val fullDef = if (fkDefs.isNotEmpty()) "$colDefs, $fkDefs" else colDefs
+    database.execSQL("CREATE TABLE IF NOT EXISTS ${quoteIdent(tableName)} ($fullDef)")
+
+    saveColumnMetadata(database, tableName, columns)
+  }
+
+  /** Добавляет физический или виртуальный (COMPUTED) столбец в существующую таблицу. */
   fun addColumn(sqliteFileName: String, tableName: String, column: ColumnSpec) {
     val db = openDb(sqliteFileName)
     db.use { database ->
+      if (!tableExists(database, tableName)) {
+        throw IllegalStateException("Таблица «$tableName» не найдена в базе данных")
+      }
       if (column.type != ColumnType.COMPUTED) {
         val defClause = if (column.defaultValue.isNotBlank()) {
           " DEFAULT '${column.defaultValue.replace("'", "''")}'"
@@ -244,6 +265,7 @@ class LocalSqliteEngine(private val context: Context) {
     }
   }
 
+  /** Читает строки таблицы и на лету вычисляет все поля типа `COMPUTED`. */
   fun queryRows(
     sqliteFileName: String,
     tableName: String,
@@ -273,7 +295,7 @@ class LocalSqliteEngine(private val context: Context) {
             }
             row[name] = value
           }
-          // Evaluate computed fields in order so chained computed fields work
+          // Вычисляем формулы последовательно, чтобы одно вычислимое поле могло ссылаться на предыдущее
           for (comp in computedCols) {
             row[comp.name] = FormulaEvaluator.evaluate(comp.formula, row)
           }
@@ -284,6 +306,7 @@ class LocalSqliteEngine(private val context: Context) {
     }
   }
 
+  /** Вставляет новую запись, автоматически генерируя UUID для соответствующих столбцов. */
   fun insertRow(
     sqliteFileName: String,
     tableName: String,
@@ -304,7 +327,7 @@ class LocalSqliteEngine(private val context: Context) {
             cv.put(col.name, UUID.randomUUID().toString())
           }
           col.isPrimaryKey && col.type == ColumnType.INTEGER && incoming.isNullOrEmpty() -> {
-            // Let SQLite AUTOINCREMENT assign it
+            // Значение сгенерируется через SQLite AUTOINCREMENT
           }
           incoming != null -> {
             putTypedValue(cv, col, incoming)
@@ -314,7 +337,12 @@ class LocalSqliteEngine(private val context: Context) {
           }
         }
       }
-      database.insertOrThrow(quoteIdent(tableName), null, cv)
+      if (cv.size() == 0) {
+        val fallbackCol = schema.columns.firstOrNull { it.type != ColumnType.COMPUTED }?.name
+        database.insertOrThrow(quoteIdent(tableName), fallbackCol, cv)
+      } else {
+        database.insertOrThrow(quoteIdent(tableName), null, cv)
+      }
     }
   }
 
@@ -335,6 +363,7 @@ class LocalSqliteEngine(private val context: Context) {
           putTypedValue(cv, col, values[col.name] ?: "")
         }
       }
+      if (cv.size() == 0) return@use 0
       database.update(quoteIdent(tableName), cv, "rowid = ?", arrayOf(rowId.toString()))
     }
   }
@@ -347,6 +376,10 @@ class LocalSqliteEngine(private val context: Context) {
     }
   }
 
+  /**
+   * Пакетно записывает строки в таблицу (используется при импорте CSV/ODS/Google,
+   * синхронизации с REST API и восстановлении резервных копий `.whmpkg`).
+   */
   fun replaceTableRows(
     sqliteFileName: String,
     tableName: String,
@@ -356,14 +389,8 @@ class LocalSqliteEngine(private val context: Context) {
   ) {
     val db = openDb(sqliteFileName)
     db.use { database ->
-      val existingTables = mutableListOf<String>()
-      database.rawQuery(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
-        arrayOf(tableName)
-      ).use { if (it.moveToFirst()) existingTables.add(it.getString(0)) }
-
-      if (existingTables.isEmpty()) {
-        createTable(sqliteFileName, tableName, columns)
+      if (!tableExists(database, tableName)) {
+        createTableInternal(database, tableName, columns)
       }
       database.beginTransaction()
       try {
@@ -381,7 +408,9 @@ class LocalSqliteEngine(private val context: Context) {
               putTypedValue(cv, col, raw)
             }
           }
-          database.insertWithOnConflict(quoteIdent(tableName), null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+          if (cv.size() > 0) {
+            database.insertWithOnConflict(quoteIdent(tableName), null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+          }
         }
         database.setTransactionSuccessful()
       } finally {
@@ -397,6 +426,7 @@ class LocalSqliteEngine(private val context: Context) {
     val isError: Boolean = false,
   )
 
+  /** Выполняет произвольный SQL-запрос из встроенной SQL-консоли. */
   fun executeRawSql(sqliteFileName: String, sql: String): SqlExecutionResult {
     val trimmed = sql.trim()
     if (trimmed.isEmpty()) {
@@ -406,7 +436,7 @@ class LocalSqliteEngine(private val context: Context) {
     return db.use { database ->
       try {
         val upper = trimmed.uppercase()
-        if (upper.startsWith("SELECT") || upper.startsWith("PRAGMA") || upper.startsWith("WITH")) {
+        if (upper.startsWith("SELECT") || upper.startsWith("PRAGMA") || upper.startsWith("WITH") || upper.startsWith("EXPLAIN")) {
           val rows = mutableListOf<Map<String, String>>()
           var cols = emptyList<String>()
           database.rawQuery(trimmed, null).use { cursor ->

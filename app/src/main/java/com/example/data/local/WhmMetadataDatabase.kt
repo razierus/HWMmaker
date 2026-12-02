@@ -5,6 +5,10 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 
+/**
+ * Системная Room-база метаданных WHM Maker (`whm_workbench_meta.db`):
+ * хранит профили подключений, формы, CSS-темы, отчёты, связи, принтеры и установленные аддоны.
+ */
 @Database(
   entities = [
     DatabaseProfileEntity::class,

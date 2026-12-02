@@ -12,6 +12,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+/** Результат проверки доступности удалённого HTTP/REST источника данных. */
 data class RemoteConnectionTestResult(
   val success: Boolean,
   val statusCode: Int,
@@ -19,6 +20,10 @@ data class RemoteConnectionTestResult(
   val message: String,
 )
 
+/**
+ * HTTP-клиент синхронизации с удалёнными источниками:
+ * REST / PostgREST JSON API и публичными ссылками Google Таблиц / Google Документов.
+ */
 class RemoteDatabaseClient {
 
   private val client = OkHttpClient.Builder()
@@ -52,6 +57,7 @@ class RemoteDatabaseClient {
       }
     }
 
+  /** Загружает и парсит таблицу по URL Google Sheets (CSV) или Google Docs (HTML). */
   suspend fun fetchGoogleDocOrSheet(url: String): TabularDataset = withContext(Dispatchers.IO) {
     val trimmed = url.trim()
     val sheetCsvUrl = TabularCodec.buildGoogleSheetsExportCsvUrl(trimmed)

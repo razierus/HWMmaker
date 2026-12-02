@@ -59,6 +59,10 @@ import com.example.engine.NetworkPrintEngine
 import com.example.model.BarcodeFormatType
 import java.util.UUID
 
+/**
+ * Экран генерации и сканирования штрихкодов (QR, Code 128, EAN-13, DataMatrix):
+ * предпросмотр, отправка PNG, печать этикеток и считывание через CameraX/галерею.
+ */
 @Composable
 fun BarcodesScreen(
   onShareBitmap: (Bitmap, String) -> Unit,
@@ -164,15 +168,14 @@ fun BarcodesScreen(
               enabled = generatedBitmap != null,
               onClick = {
                 generatedBitmap?.let { bmp ->
-                  val b64 = BarcodeEngine.bitmapToPngBase64(bmp)
-                  val html = """
-                    <html><body style="text-align:center;font-family:sans-serif;padding:24px;">
-                    <h3>${selectedFormat.label}</h3>
-                    <img src="data:image/png;base64,$b64" style="max-width:260px;"/><br/>
-                    <p style="font-family:monospace;">$payload</p>
-                    </body></html>
-                  """.trimIndent()
-                  NetworkPrintEngine.printHtmlDocument(context, "Этикетка $payload", html, onNotify)
+                  NetworkPrintEngine.printBarcodeLabel(
+                    context = context,
+                    jobName = "Этикетка $payload",
+                    formatLabel = selectedFormat.label,
+                    bitmap = bmp,
+                    payload = payload,
+                    onDone = onNotify,
+                  )
                 }
               },
               modifier = Modifier.weight(1f),

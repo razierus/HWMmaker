@@ -43,6 +43,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
+/** Разделы нижней / боковой навигации главного экрана WHM Maker. */
 enum class MainSection(val route: String, val label: String) {
   DATABASES("databases", "Базы"),
   DESIGNER("designer", "Формы и CSS"),
@@ -51,6 +52,10 @@ enum class MainSection(val route: String, val label: String) {
   INSTALLER("installer", "Аддоны"),
 }
 
+/**
+ * Главная ViewModel приложения WHM Maker: координирует локальные SQLite-базы,
+ * удалённые источники, конструктор форм/CSS, отчёты, печать, штрихкоды и установщик аддонов.
+ */
 class WhmViewModel(application: Application) : AndroidViewModel(application) {
 
   private val repo = WhmRepository(application)
@@ -450,31 +455,37 @@ class WhmViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  /** Экспортирует выбранную таблицу в HTML (для Google Документов) или CSV и открывает системный Share-диалог. */
   fun shareTableForGoogleDocsOrSheets(context: Context, asGoogleDocsHtml: Boolean) {
     val tableName = _selectedTableName.value ?: return
     val schema = _tables.value.firstOrNull { it.name == tableName } ?: return
     val headers = schema.columns.map { it.name }
     val rows = _tableRows.value
     viewModelScope.launch(Dispatchers.IO) {
-      val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-      val ext = if (asGoogleDocsHtml) "html" else "csv"
-      val mime = if (asGoogleDocsHtml) "text/html" else "text/csv"
-      val file = File(dir, "${tableName}.$ext")
-      val bytes = if (asGoogleDocsHtml) {
-        TabularCodec.exportGoogleDocsHtml(tableName, headers, rows, "Открыть в Google Документах")
-      } else {
-        TabularCodec.exportCsv(headers, rows)
-      }
-      file.writeBytes(bytes)
-      val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-      withContext(Dispatchers.Main) {
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-          type = mime
-          putExtra(Intent.EXTRA_STREAM, uri)
-          putExtra(Intent.EXTRA_SUBJECT, "WHM Maker: $tableName")
-          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      runCatching {
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val safeName = tableName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val ext = if (asGoogleDocsHtml) "html" else "csv"
+        val mime = if (asGoogleDocsHtml) "text/html" else "text/csv"
+        val file = File(dir, "$safeName.$ext")
+        val bytes = if (asGoogleDocsHtml) {
+          TabularCodec.exportGoogleDocsHtml(tableName, headers, rows, "Открыть в Google Документах")
+        } else {
+          TabularCodec.exportCsv(headers, rows)
         }
-        context.startActivity(Intent.createChooser(shareIntent, "Отправить в Google Документы / Таблицы"))
+        file.writeBytes(bytes)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        withContext(Dispatchers.Main) {
+          val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "WHM Maker: $tableName")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+          context.startActivity(Intent.createChooser(shareIntent, "Отправить в Google Документы / Таблицы"))
+        }
+      }.onFailure { e ->
+        _statusMessage.value = "Не удалось открыть меню отправки: ${e.message}"
       }
     }
   }
@@ -590,7 +601,9 @@ class WhmViewModel(application: Application) : AndroidViewModel(application) {
     summaryText: String,
     cssCode: String,
   ) {
-    val html = NetworkPrintEngine.buildPrintableReportHtml(
+    NetworkPrintEngine.printReportDocument(
+      context = context,
+      jobName = report.name,
       title = report.name,
       subtitle = report.headerNote.ifBlank { "Таблица: ${report.tableName}" },
       headers = headers,
@@ -598,30 +611,35 @@ class WhmViewModel(application: Application) : AndroidViewModel(application) {
       summaryText = summaryText,
       cssCode = cssCode,
       includeQr = report.includeQrInHeader,
-    )
-    NetworkPrintEngine.printHtmlDocument(context, report.name, html) { msg ->
+    ) { msg ->
       _statusMessage.value = msg
     }
   }
 
+  /** Сохраняет сгенерированный штрихкод в PNG и открывает системный Share-диалог. */
   fun shareBarcodeBitmap(context: Context, bitmap: Bitmap, label: String) {
     viewModelScope.launch(Dispatchers.IO) {
-      val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-      val file = File(dir, "barcode_${System.currentTimeMillis()}.png")
-      FileOutputStream(file).use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
-      val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-      withContext(Dispatchers.Main) {
-        val intent = Intent(Intent.ACTION_SEND).apply {
-          type = "image/png"
-          putExtra(Intent.EXTRA_STREAM, uri)
-          putExtra(Intent.EXTRA_TEXT, label)
-          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      runCatching {
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val file = File(dir, "barcode_${System.currentTimeMillis()}.png")
+        FileOutputStream(file).use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        withContext(Dispatchers.Main) {
+          val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TEXT, label)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+          context.startActivity(Intent.createChooser(intent, "Отправить штрихкод"))
         }
-        context.startActivity(Intent.createChooser(intent, "Отправить штрихкод"))
+      }.onFailure { e ->
+        _statusMessage.value = "Не удалось отправить изображение: ${e.message}"
       }
     }
   }
 
+  /** Распознаёт штрихкод / QR / DataMatrix с изображения, выбранного пользователем через Photo Picker. */
   fun decodeBarcodeFromUri(uri: Uri, onDecoded: (String, String) -> Unit) {
     viewModelScope.launch(Dispatchers.IO) {
       runCatching {
@@ -644,10 +662,10 @@ class WhmViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  // Addon Package Installer
+  // Упаковщик аддонов (.whmpkg.json)
   suspend fun buildFormAddonJson(form: FormDefinition): String {
     val css = cssSchemas.value.firstOrNull { it.id == form.cssSchemaId }
-    val db = databases.value.firstOrNull { it.id == form.databaseId }
+    val db = repo.getDatabaseById(form.databaseId)
     val cols = if (db != null && form.tableName.isNotBlank()) {
       runCatching { repo.getTableSchema(db.sqliteFileName, form.tableName).columns }.getOrDefault(emptyList())
     } else emptyList()
@@ -663,7 +681,7 @@ class WhmViewModel(application: Application) : AndroidViewModel(application) {
 
   suspend fun buildReportAddonJson(report: ReportDefinition): String {
     val css = cssSchemas.value.firstOrNull { it.id == report.cssSchemaId }
-    val db = databases.value.firstOrNull { it.id == report.databaseId }
+    val db = repo.getDatabaseById(report.databaseId)
     val cols = if (db != null && report.tableName.isNotBlank()) {
       runCatching { repo.getTableSchema(db.sqliteFileName, report.tableName).columns }.getOrDefault(emptyList())
     } else emptyList()
@@ -699,6 +717,10 @@ class WhmViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  /**
+   * Выполняет фильтрацию, сортировку (числовую или лексикографическую)
+   * и расчёт итоговой агрегации (COUNT/SUM/AVG/MIN/MAX) для отчёта.
+   */
   fun computeReportRows(
     report: ReportDefinition,
     rawRows: List<Map<String, String>>,
@@ -709,21 +731,24 @@ class WhmViewModel(application: Application) : AndroidViewModel(application) {
         (row[report.filterColumn] ?: "").contains(report.filterQuery, ignoreCase = true)
       }
     }
-    if (report.sortColumn.isNotBlank()) {
-      filtered = if (report.sortAscending) {
-        filtered.sortedBy { it[report.sortColumn]?.toDoubleOrNull() ?: Double.MAX_VALUE }
-          .let { list ->
-            if (list.all { it[report.sortColumn]?.toDoubleOrNull() == null }) {
-              filtered.sortedBy { it[report.sortColumn] ?: "" }
-            } else list
-          }
+    if (report.sortColumn.isNotBlank() && filtered.isNotEmpty()) {
+      val sortCol = report.sortColumn
+      val isNumericColumn = filtered.all { row ->
+        val raw = row[sortCol]?.trim().orEmpty()
+        raw.isEmpty() || raw.replace(',', '.').toDoubleOrNull() != null
+      }
+      filtered = if (isNumericColumn) {
+        if (report.sortAscending) {
+          filtered.sortedBy { it[sortCol]?.trim()?.replace(',', '.')?.toDoubleOrNull() ?: Double.MAX_VALUE }
+        } else {
+          filtered.sortedByDescending { it[sortCol]?.trim()?.replace(',', '.')?.toDoubleOrNull() ?: -Double.MAX_VALUE }
+        }
       } else {
-        filtered.sortedByDescending { it[report.sortColumn]?.toDoubleOrNull() ?: Double.MIN_VALUE }
-          .let { list ->
-            if (list.all { it[report.sortColumn]?.toDoubleOrNull() == null }) {
-              filtered.sortedByDescending { it[report.sortColumn] ?: "" }
-            } else list
-          }
+        if (report.sortAscending) {
+          filtered.sortedBy { (it[sortCol] ?: "").lowercase() }
+        } else {
+          filtered.sortedByDescending { (it[sortCol] ?: "").lowercase() }
+        }
       }
     }
     val nums = if (report.aggregationColumn.isNotBlank()) {

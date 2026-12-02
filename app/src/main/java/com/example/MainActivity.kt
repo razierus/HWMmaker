@@ -69,6 +69,11 @@ import com.example.ui.screens.ReportsAndPrintScreen
 import com.example.ui.screens.shareJsonFile
 import com.example.ui.theme.WhmMakerTheme
 
+/**
+ * Главная Activity приложения WHM Maker.
+ * Инициализирует edge-to-edge интерфейс, обрабатывает deep-link ярлыки (`whm://open`)
+ * и управляет переключением светлой/тёмной темы.
+ */
 class MainActivity : ComponentActivity() {
 
   private val viewModel: WhmViewModel by viewModels()
@@ -76,6 +81,7 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    // Обработка ярлыка рабочего стола при холодном запуске
     viewModel.handleDeepLink(intent)
     setContent {
       val systemDark = isSystemInDarkTheme()
@@ -95,16 +101,22 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    // Обработка повторного перехода по ярлыку, когда Activity уже открыта
     viewModel.handleDeepLink(intent)
   }
 }
 
+/** Полноэкранные наложенные разделы (ER-схема связей и встроенная справка). */
 private enum class OverlayPage {
   NONE,
   RELATIONSHIPS,
   HELP,
 }
 
+/**
+ * Корневой Composable интерфейса WHM Maker с адаптивной навигацией
+ * (`NavigationBar` на компактных экранах и `NavigationRail` на широких экранах >= 600dp).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WhmMakerApp(
@@ -340,7 +352,9 @@ fun WhmMakerApp(
                   onDeleteCss = { viewModel.deleteCssSchema(it) },
                   onSubmitFormRow = { dbId, tbl, vals -> viewModel.insertRow(dbId, tbl, vals) },
                   onExportFormAddon = { f -> viewModel.buildFormAddonJson(f) },
-                  onShareAddonJson = { fileName, json -> shareJsonFile(context, fileName, json) },
+                  onShareAddonJson = { fileName, json ->
+                    shareJsonFile(context, fileName, json) { viewModel.postMessage(it) }
+                  },
                   onRequestBarcodeScan = { onCode ->
                     scannerCallback = { code, _ -> onCode(code) }
                   },
@@ -370,7 +384,9 @@ fun WhmMakerApp(
                     viewModel.printReportToLanPrinter(printer, rep, hdrs, rows, sum)
                   },
                   onExportReportAddon = { r -> viewModel.buildReportAddonJson(r) },
-                  onShareAddonJson = { fileName, json -> shareJsonFile(context, fileName, json) },
+                  onShareAddonJson = { fileName, json ->
+                    shareJsonFile(context, fileName, json) { viewModel.postMessage(it) }
+                  },
                   onNotify = { viewModel.postMessage(it) },
                 )
 

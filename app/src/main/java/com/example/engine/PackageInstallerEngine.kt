@@ -17,6 +17,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
 
+/** Распакованный пакет аддона `.whmpkg.json`, готовый к установке в выбранную БД/таблицу. */
 data class ParsedPackageBundle(
   val manifest: WhmPackageManifest,
   val cssSchemas: List<CssSchemaEntity>,
@@ -25,17 +26,23 @@ data class ParsedPackageBundle(
   val databases: List<DatabaseBackupEntry>,
 )
 
+/** Снимок одной базы данных внутри пакета полного резервного копирования. */
 data class DatabaseBackupEntry(
   val profile: DatabaseProfileEntity,
   val tables: List<TableBackupEntry>,
   val relationships: List<TableRelationship>,
 )
 
+/** Снимок одной таблицы (схема и строки) внутри резервной копии. */
 data class TableBackupEntry(
   val schema: TableSchema,
   val rows: List<Map<String, String>>,
 )
 
+/**
+ * Упаковщик и парсер аддонов формата `whm-pkg-v1` (`.whmpkg.json`):
+ * поддерживает пакеты форм+CSS, отчётов+CSS, отдельных CSS-тем и полные дампы конфигурации.
+ */
 object PackageInstallerEngine {
 
   fun exportFormAddon(
@@ -211,6 +218,7 @@ object PackageInstallerEngine {
     return attachChecksum(payload)
   }
 
+  /** Разбирает JSON-пакет `.whmpkg.json` в [ParsedPackageBundle] с манифестом и содержимым. */
   fun parsePackage(rawJson: String): ParsedPackageBundle {
     val obj = JSONObject(rawJson)
     val pkgType = runCatching { WhmPackageType.valueOf(obj.optString("packageType")) }

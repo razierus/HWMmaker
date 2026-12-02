@@ -4,12 +4,18 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.util.Size
+import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Image
@@ -62,11 +68,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.engine.BarcodeEngine
 import java.util.concurrent.Executors
 
+/** Компактный цветовой бейдж для типов данных, статусов и версий аддонов. */
 @Composable
 fun WhmBadgeChip(
   text: String,
@@ -89,6 +97,7 @@ fun WhmBadgeChip(
   }
 }
 
+/** Верхний баннер рабочей среды WHM Maker с фоновой иллюстрацией и контрастной подложкой. */
 @Composable
 fun WorkbenchHeroBanner(
   title: String,
@@ -142,6 +151,7 @@ fun WorkbenchHeroBanner(
   }
 }
 
+/** Универсальная заглушка пустого состояния с опциональной кнопкой действия. */
 @Composable
 fun EmptyStateCard(
   title: String,
@@ -172,6 +182,10 @@ fun EmptyStateCard(
   }
 }
 
+/**
+ * Диалог сканирования штрихкодов (QR, DataMatrix, Code 128, EAN-13):
+ * объединяет поток CameraX в реальном времени и распознавание фото из системного Photo Picker.
+ */
 @Composable
 fun BarcodeScannerDialog(
   onDismiss: () -> Unit,
@@ -185,6 +199,9 @@ fun BarcodeScannerDialog(
       ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     )
   }
+  var cameraError by remember { mutableStateOf<String?>(null) }
+  var retryTrigger by remember { mutableStateOf(0) }
+
   val permissionLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.RequestPermission()
   ) { granted ->
@@ -201,9 +218,26 @@ fun BarcodeScannerDialog(
   }
 
   var scannedOnce by remember { mutableStateOf(false) }
+  var isDisposed by remember { mutableStateOf(false) }
+  var activeCameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+  var activeCamera by remember { mutableStateOf<Camera?>(null) }
+  var cameraStateObserver by remember { mutableStateOf<Observer<CameraState>?>(null) }
   val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-  DisposableEffect(Unit) {
-    onDispose { analysisExecutor.shutdown() }
+
+  // При закрытии диалога обязательно освобождаем сессию CameraX и исполнитель анализа
+  DisposableEffect(lifecycleOwner) {
+    isDisposed = false
+    onDispose {
+      isDisposed = true
+      val observer = cameraStateObserver
+      if (observer != null) {
+        activeCamera?.cameraInfo?.cameraState?.removeObserver(observer)
+      }
+      runCatching { activeCameraProvider?.unbindAll() }
+      activeCamera = null
+      activeCameraProvider = null
+      analysisExecutor.shutdown()
+    }
   }
 
   Dialog(
@@ -236,7 +270,7 @@ fun BarcodeScannerDialog(
           }
         }
 
-        if (hasPermission) {
+        if (hasPermission && cameraError == null) {
           Box(
             modifier = Modifier
               .fillMaxWidth()
@@ -244,63 +278,139 @@ fun BarcodeScannerDialog(
               .clip(RoundedCornerShape(14.dp))
               .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp)),
           ) {
-            AndroidView(
-              factory = { ctx ->
-                val previewView = PreviewView(ctx)
-                val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                cameraProviderFuture.addListener({
-                  runCatching {
-                    val cameraProvider = cameraProviderFuture.get()
-                    val preview = Preview.Builder().build().also {
-                      it.surfaceProvider = previewView.surfaceProvider
-                    }
-                    val analyzer = ImageAnalysis.Builder()
-                      .setTargetResolution(Size(1280, 720))
-                      .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                      .build()
-                      .also { imgAnalysis ->
-                        imgAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
-                          if (!scannedOnce) {
-                            val plane = imageProxy.planes.firstOrNull()
-                            if (plane != null) {
-                              val buffer = plane.buffer
-                              val bytes = ByteArray(buffer.remaining())
-                              buffer.get(bytes)
-                              val decoded = BarcodeEngine.decodeYuvPlane(
-                                bytes,
-                                imageProxy.width,
-                                imageProxy.height,
-                              )
-                              if (decoded != null) {
-                                scannedOnce = true
-                                ContextCompat.getMainExecutor(ctx).execute {
-                                  onBarcodeScanned(decoded.text, decoded.format)
+            androidx.compose.runtime.key(retryTrigger) {
+              AndroidView(
+                factory = { ctx ->
+                  val previewView = PreviewView(ctx).apply {
+                    // Внутри Compose Dialog с скруглёнными краями TextureView (COMPATIBLE)
+                    // исключает зависание DeferrableSurface (TimeoutException 5000 ms) у SurfaceView
+                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                    layoutParams = ViewGroup.LayoutParams(
+                      ViewGroup.LayoutParams.MATCH_PARENT,
+                      ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                  }
+                  // Ждём присоединения PreviewView к окну диалога перед связыванием CameraX
+                  previewView.post {
+                    if (isDisposed) return@post
+                    val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
+                    cameraProviderFuture.addListener({
+                      if (isDisposed) return@addListener
+                      runCatching {
+                        val cameraProvider = cameraProviderFuture.get()
+                        activeCameraProvider = cameraProvider
+
+                        val preview = Preview.Builder().build().also {
+                          it.surfaceProvider = previewView.surfaceProvider
+                        }
+                        val resolutionSelector = ResolutionSelector.Builder()
+                          .setResolutionStrategy(
+                            ResolutionStrategy(
+                              Size(640, 480),
+                              ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                            )
+                          )
+                          .build()
+                        val analyzer = ImageAnalysis.Builder()
+                          .setResolutionSelector(resolutionSelector)
+                          .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                          .build()
+                          .also { imgAnalysis ->
+                            imgAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
+                              try {
+                                if (!scannedOnce && !isDisposed) {
+                                  val yBytes = extractYPlaneBytes(imageProxy)
+                                  if (yBytes != null) {
+                                    val decoded = BarcodeEngine.decodeYuvPlane(
+                                      yBytes,
+                                      imageProxy.width,
+                                      imageProxy.height,
+                                    )
+                                    if (decoded != null) {
+                                      scannedOnce = true
+                                      ContextCompat.getMainExecutor(ctx).execute {
+                                        if (!isDisposed) {
+                                          onBarcodeScanned(decoded.text, decoded.format)
+                                        }
+                                      }
+                                    }
+                                  }
                                 }
+                              } finally {
+                                imageProxy.close()
                               }
                             }
                           }
-                          imageProxy.close()
+                        // Выбираем основную тыловую камеру, а при её отсутствии (напр., на эмуляторе) — фронтальную
+                        val selector = when {
+                          cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
+                          cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
+                          else -> throw IllegalStateException("На устройстве не найдена доступная камера")
                         }
+                        cameraProvider.unbindAll()
+                        val camera = cameraProvider.bindToLifecycle(
+                          lifecycleOwner,
+                          selector,
+                          preview,
+                          analyzer,
+                        )
+                        activeCamera = camera
+                        val observer = Observer<CameraState> { state ->
+                          val err = state.error
+                          if (err != null && err.type == CameraState.ErrorType.CRITICAL) {
+                            runCatching { cameraProvider.unbindAll() }
+                            cameraError = when (err.code) {
+                              CameraState.ERROR_CAMERA_IN_USE,
+                              CameraState.ERROR_MAX_CAMERAS_IN_USE -> "Камера занята другим приложением"
+                              CameraState.ERROR_CAMERA_DISABLED -> "Камера отключена политикой устройства"
+                              CameraState.ERROR_STREAM_CONFIG -> "Не удалось настроить видеопоток камеры"
+                              else -> "Критическая ошибка камеры (код ${err.code})"
+                            }
+                          }
+                        }
+                        cameraStateObserver = observer
+                        camera.cameraInfo.cameraState.observe(lifecycleOwner, observer)
+                      }.onFailure { err ->
+                        cameraError = err.message ?: "Не удалось инициализировать камеру"
                       }
-                    cameraProvider.unbindAll()
-                    cameraProvider.bindToLifecycle(
-                      lifecycleOwner,
-                      CameraSelector.DEFAULT_BACK_CAMERA,
-                      preview,
-                      analyzer,
-                    )
+                    }, ContextCompat.getMainExecutor(ctx))
                   }
-                }, ContextCompat.getMainExecutor(ctx))
-                previewView
-              },
-              modifier = Modifier.fillMaxSize(),
-            )
+                  previewView
+                },
+                modifier = Modifier.fillMaxSize(),
+              )
+            }
             Box(
               modifier = Modifier
                 .align(Alignment.Center)
                 .size(180.dp)
                 .border(2.dp, Color(0xFF2DD4BF), RoundedCornerShape(12.dp))
             )
+          }
+        } else if (cameraError != null) {
+          Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.padding(14.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                "Ошибка камеры: $cameraError. Вы можете повторить запуск или распознать штрихкод с изображения ниже.",
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                style = MaterialTheme.typography.bodyMedium,
+              )
+              OutlinedButton(
+                onClick = {
+                  cameraError = null
+                  retryTrigger++
+                },
+              ) {
+                Text("Повторить запуск камеры")
+              }
+            }
           }
         } else {
           Card(
@@ -342,4 +452,40 @@ fun BarcodeScannerDialog(
       }
     }
   }
+}
+
+/**
+ * Копирует Y-плоскость кадра CameraX с учётом `rowStride` и `pixelStride`,
+ * возвращая плотный массив размером `width * height` для декодера ZXing.
+ */
+private fun extractYPlaneBytes(imageProxy: ImageProxy): ByteArray? {
+  val plane = imageProxy.planes.firstOrNull() ?: return null
+  val width = imageProxy.width
+  val height = imageProxy.height
+  val buffer = plane.buffer.duplicate().apply { rewind() }
+  val rowStride = plane.rowStride
+  val pixelStride = plane.pixelStride
+
+  if (pixelStride == 1 && rowStride == width && buffer.remaining() >= width * height) {
+    return ByteArray(width * height).also { buffer.get(it) }
+  }
+
+  val out = ByteArray(width * height)
+  val rowBytes = ByteArray(rowStride)
+  for (y in 0 until height) {
+    val toRead = minOf(rowStride, buffer.remaining())
+    if (toRead <= 0) break
+    buffer.get(rowBytes, 0, toRead)
+    val dstOffset = y * width
+    if (pixelStride == 1) {
+      val copyLen = minOf(width, toRead)
+      System.arraycopy(rowBytes, 0, out, dstOffset, copyLen)
+    } else {
+      for (x in 0 until width) {
+        val srcIdx = x * pixelStride
+        if (srcIdx < toRead) out[dstOffset + x] = rowBytes[srcIdx]
+      }
+    }
+  }
+  return out
 }

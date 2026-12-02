@@ -16,13 +16,19 @@ import com.google.zxing.datamatrix.encoder.SymbolShapeHint
 import java.io.ByteArrayOutputStream
 import java.util.EnumMap
 
+/** Результат декодирования штрихкода или QR-кода. */
 data class DecodedBarcode(
   val text: String,
   val format: String,
 )
 
+/**
+ * Движок генерации и распознавания штрихкодов (QR, Code 128, EAN-13, DataMatrix)
+ * на базе библиотеки ZXing для предпросмотра, печати этикеток и анализа кадров CameraX.
+ */
 object BarcodeEngine {
 
+  /** Генерирует растровое изображение штрихкода выбранного формата [formatType]. */
   fun generateBitmap(
     content: String,
     formatType: BarcodeFormatType,
@@ -77,6 +83,7 @@ object BarcodeEngine {
     return android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
   }
 
+  /** Декодирует штрихкод с произвольного изображения [Bitmap] (например, из галереи). */
   fun decodeBitmap(bitmap: Bitmap): DecodedBarcode? {
     val width = bitmap.width
     val height = bitmap.height
@@ -86,6 +93,7 @@ object BarcodeEngine {
     return decodeBinaryBitmap(BinaryBitmap(HybridBinarizer(source)))
   }
 
+  /** Декодирует штрихкод из Y-плоскости кадра CameraX без лишней конвертации в RGB. */
   fun decodeYuvPlane(
     yBytes: ByteArray,
     width: Int,

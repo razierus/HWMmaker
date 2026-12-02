@@ -8,18 +8,16 @@ import kotlin.math.abs
 import kotlin.math.round
 
 /**
- * Evaluates computed field formulas such as:
- * - {qty} * {unit_price}
- * - ROUND({qty} * {unit_price} * 1.2, 2)
- * - UPPER({sku}) || '-' || {code}
- * - IF({qty} < 10, 'МАЛО', 'ОК')
- * - COALESCE({discount}, 0)
- * - NOW(), DATE(), UUID(), LEN({name})
+ * Вычислитель формул для столбцов типа COMPUTED (`f(x)`) и расчётных полей форм.
+ * Поддерживает арифметику, сравнения, конкатенацию (`||`) и функции:
+ * `ROUND`, `ABS`, `MIN`, `MAX`, `SUM`, `UPPER`, `LOWER`, `TRIM`, `LEN`, `CONCAT`,
+ * `COALESCE`, `IF`, `NOW`, `DATE`, `UUID`.
  */
 object FormulaEvaluator {
 
   private val fieldRefRegex = Regex("\\{([a-zA-Z0-9_а-яА-ЯёЁ ]+)\\}")
 
+  /** Вычисляет значение формулы в контексте конкретной строки таблицы (`row`). */
   fun evaluate(formula: String, row: Map<String, String>): String {
     val trimmed = formula.trim()
     if (trimmed.isEmpty()) return ""
@@ -31,6 +29,7 @@ object FormulaEvaluator {
     }
   }
 
+  /** Возвращает список имён полей, на которые ссылается формула через `{имя_поля}`. */
   fun extractDependencies(formula: String): List<String> =
     fieldRefRegex.findAll(formula).map { it.groupValues[1].trim() }.distinct().toList()
 

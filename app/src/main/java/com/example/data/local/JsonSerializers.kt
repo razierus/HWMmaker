@@ -9,6 +9,7 @@ import com.example.model.ReportDefinition
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Утилиты сериализации/десериализации списков столбцов, полей форм и настроек отчётов в JSON. */
 object JsonSerializers {
 
   fun columnsToJson(columns: List<ColumnSpec>): String {

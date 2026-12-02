@@ -78,6 +78,11 @@ import com.example.model.ColumnType
 import com.example.model.DatabaseSourceType
 import com.example.model.TableSchema
 
+/**
+ * Главный экран управления базами данных, таблицами и строками:
+ * выбор локальной/удалённой БД, просмотр записей, схема столбцов (UUID, FK, f(x)),
+ * импорт/экспорт (CSV, LibreOffice .ods, Google Docs/Sheets) и встроенная SQL-консоль.
+ */
 @Composable
 fun DatabasesScreen(
   databases: List<DatabaseProfileEntity>,
@@ -586,6 +591,7 @@ fun DatabasesScreen(
   }
 }
 
+/** Панель импорта и экспорта табличных данных в CSV, LibreOffice .ods и Google Документы/Таблицы. */
 @Composable
 private fun ImportExportPanel(
   selectedTableName: String?,
@@ -715,6 +721,7 @@ private fun ImportExportPanel(
   }
 }
 
+/** Интерактивная консоль выполнения произвольных запросов SQLite. */
 @Composable
 private fun SqlConsolePanel(
   selectedTableName: String?,
@@ -804,6 +811,7 @@ private fun SqlConsolePanel(
   }
 }
 
+/** Диалог добавления нового столбца, включая вычислимые поля `f(x)` и внешние ключи `FK`. */
 @Composable
 private fun AddColumnDialog(
   existingTables: List<TableSchema>,

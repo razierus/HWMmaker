@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
+/** DAO для реактивного наблюдения (Flow) и CRUD-операций над метаданными приложения в Room. */
 @Dao
 interface WhmMetadataDao {
   @Query("SELECT * FROM database_profiles ORDER BY createdAt ASC")

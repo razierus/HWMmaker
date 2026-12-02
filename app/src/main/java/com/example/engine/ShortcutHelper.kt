@@ -10,8 +10,13 @@ import com.example.MainActivity
 import com.example.R
 import com.example.model.DeepLinkTarget
 
+/**
+ * Помощник создания закреплённых и динамических ярлыков на рабочий стол Android
+ * (`whm://open?type=...&id=...`) для быстрого открытия БД, таблиц, форм и отчётов.
+ */
 object ShortcutHelper {
 
+  /** Извлекает целевой экран навигации из входящего Intent со схемой `whm://open`. */
   fun parseIntentTarget(intent: Intent?): DeepLinkTarget? {
     val uri = intent?.data ?: return null
     if (uri.scheme != "whm" || uri.host != "open") return null

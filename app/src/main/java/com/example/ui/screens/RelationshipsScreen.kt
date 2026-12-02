@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -40,8 +41,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,6 +68,10 @@ import com.example.model.TableRelationship
 import com.example.model.TableSchema
 import kotlin.math.roundToInt
 
+/**
+ * Интерактивный просмотрщик и редактор ER-связей между таблицами выбранной базы данных.
+ * Поддерживает панорамирование, масштабирование жестами (pinch-zoom) и перетаскивание карточек таблиц.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RelationshipsScreen(
@@ -87,15 +94,22 @@ fun RelationshipsScreen(
   val density = LocalDensity.current
   val nodeWidthDp = 210.dp
   val nodeWidthPx = with(density) { nodeWidthDp.toPx() }
-  val colGapPx = with(density) { 270.dp.toPx() }
+  val colGapPx = with(density) { 260.dp.toPx() }
   val rowGapPx = with(density) { 250.dp.toPx() }
 
-  val nodePositions = remember(tables) {
-    tables.mapIndexed { idx, schema ->
-      val col = idx % 2
-      val row = idx / 2
-      schema.name to Offset(32f + col * colGapPx, 40f + row * rowGapPx)
-    }.toMap()
+  val nodePositions = remember { mutableStateMapOf<String, Offset>() }
+
+  // Расставляем новые таблицы в сетку, сохраняя вручную перемещённые координаты
+  LaunchedEffect(databaseId, tables) {
+    val activeNames = tables.map { it.name }.toSet()
+    nodePositions.keys.toList().filter { it !in activeNames }.forEach { nodePositions.remove(it) }
+    tables.forEachIndexed { idx, schema ->
+      if (!nodePositions.containsKey(schema.name)) {
+        val col = idx % 2
+        val row = idx / 2
+        nodePositions[schema.name] = Offset(32f + col * colGapPx, 40f + row * rowGapPx)
+      }
+    }
   }
 
   Scaffold(
@@ -116,10 +130,16 @@ fun RelationshipsScreen(
           IconButton(onClick = {
             scale = 1f
             panOffset = Offset.Zero
+            tables.forEachIndexed { idx, schema ->
+              val col = idx % 2
+              val row = idx / 2
+              nodePositions[schema.name] = Offset(32f + col * colGapPx, 40f + row * rowGapPx)
+            }
           }) {
-            Icon(Icons.Default.CenterFocusStrong, contentDescription = "Сбросить масштаб")
+            Icon(Icons.Default.CenterFocusStrong, contentDescription = "Сбросить масштаб и раскладку")
           }
           IconButton(
+            enabled = tables.isNotEmpty(),
             onClick = { showAddDialog = true },
             modifier = Modifier.testTag("add_relationship_btn"),
           ) {
@@ -134,7 +154,7 @@ fun RelationshipsScreen(
         .fillMaxSize()
         .padding(padding),
     ) {
-      // Active relationships list strip
+      // Лента активных связей
       if (dbRels.isNotEmpty()) {
         Row(
           modifier = Modifier
@@ -169,7 +189,17 @@ fun RelationshipsScreen(
         }
       }
 
-      // Pannable & Zoomable ER Diagram Canvas
+      if (tables.isEmpty()) {
+        Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+          EmptyStateCard(
+            title = "В базе пока нет таблиц",
+            message = "Создайте хотя бы две таблицы в разделе «Базы», чтобы настроить внешние ключи и увидеть ER-диаграмму.",
+          )
+        }
+        return@Column
+      }
+
+      // Интерактивное полотно ER-диаграммы (pinch-zoom, панорамирование и перетаскивание таблиц)
       Box(
         modifier = Modifier
           .fillMaxSize()
@@ -195,7 +225,7 @@ fun RelationshipsScreen(
             ),
         ) {
           Canvas(modifier = Modifier.fillMaxSize()) {
-            // Subtle blueprint grid
+            // Фоновая сетка чертежа
             val step = 48f
             var x = 0f
             while (x < size.width) {
@@ -208,7 +238,7 @@ fun RelationshipsScreen(
               y += step
             }
 
-            // Bezier relationship curves
+            // Кривые Безье для связей между таблицами
             dbRels.forEach { rel ->
               val fromPos = nodePositions[rel.fromTable]
               val toPos = nodePositions[rel.toTable]
@@ -235,7 +265,14 @@ fun RelationshipsScreen(
               modifier = Modifier
                 .offset { IntOffset(pos.x.roundToInt(), pos.y.roundToInt()) }
                 .width(nodeWidthDp)
-                .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), RoundedCornerShape(12.dp)),
+                .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                .pointerInput(table.name) {
+                  detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    val current = nodePositions[table.name] ?: Offset.Zero
+                    nodePositions[table.name] = current + dragAmount
+                  }
+                },
               shape = RoundedCornerShape(12.dp),
             ) {
               Column {

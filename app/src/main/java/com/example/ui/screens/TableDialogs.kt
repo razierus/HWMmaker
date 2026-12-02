@@ -46,6 +46,7 @@ import com.example.model.DatabaseSourceType
 import com.example.model.TableSchema
 import java.util.UUID
 
+/** Диалог создания новой локальной SQLite БД или подключения к удалённому REST/Google источнику. */
 @Composable
 fun CreateDatabaseDialog(
   onDismiss: () -> Unit,
@@ -154,6 +155,7 @@ fun CreateDatabaseDialog(
   )
 }
 
+/** Диалог визуального конструирования новой таблицы с поддержкой UUID, вычисляемых полей и связей FK. */
 @Composable
 fun CreateTableDialog(
   existingTables: List<TableSchema>,
@@ -319,6 +321,10 @@ fun CreateTableDialog(
   )
 }
 
+/**
+ * Диалог добавления или редактирования строки таблицы:
+ * автоматически подставляет UUID, пересчитывает `COMPUTED` поля на лету и поддерживает сканер ШК.
+ */
 @Composable
 fun RowEditorDialog(
   schema: TableSchema,
